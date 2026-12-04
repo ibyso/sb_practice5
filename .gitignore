@@ -1,0 +1,17 @@
+# 비밀값
+.env
+.env.*
+!.env.example
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 업로드 저장소
+backend/storage/
+# Node
+node_modules/
+frontend/dist/
+# 기타
+*.log
+.claude/settings.local.json

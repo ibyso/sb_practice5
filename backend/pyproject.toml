@@ -1,0 +1,26 @@
+[project]
+name = "bike-reloc-backend"
+version = "0.1.0"
+description = "공공자전거 재배치 점검 백엔드"
+
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "email-validator>=2.4.0",
+    "fastapi>=0.165.1",
+    "openpyxl>=3.1.5",
+    "pwdlib[argon2]>=0.4.2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pymysql>=1.2.4",
+    "python-multipart>=0.0.34",
+    "sqlalchemy>=2",
+    "tzdata>=2026.6",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
