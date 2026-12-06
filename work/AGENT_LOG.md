@@ -99,3 +99,22 @@
 [head_agent][2026-12-06 15:03] 8.3~8.7 화면 F3 완료 판정 - 성공 (-) : build·lint 통과, ⏸ 화면 0건
 [head_agent-docs][2026-12-06 15:12] 8.8 제출 문서 갱신 - 성공 (238.0k) : 문서 5종 갱신, API 19·테이블 6 추가
 [head_agent][2026-12-06 15:13] 8.8 완료 판정·세션 인계 - 성공 (-) : 대기 표기 0건, 사용자 지시로 인계
+[head_agent][2026-12-06 15:35] main push·계약 차이 3건 정리 - 성공 (-) : origin/main 649f0c0, docs/06 보완 3건(open_key SMALLINT·inner join 영향 없음·경로 파라미터 표기), 실서버 검증 도구 검토(미실행)
+[qa-verifier][2026-12-06 15:45] 6.3 A 회귀 pytest - 성공 (-) : 288 passed, 경고 1(httpx 폐기 예고)
+[qa-verifier][2026-12-06 15:45] 6.3 A 프런트 build·lint - 성공 (-) : 둘 다 exit 0, 청크 500kB 경고만
+[qa-verifier][2026-12-06 15:52] 6.3 B 마이그레이션 왕복(테스트 DB) - 성공 (-) : base 후 alembic_version만, head 복귀
+[qa-verifier][2026-12-06 15:52] 6.3 B 0006 스키마 docs/12 대조 - 성공 (-) : 6테이블 84컬럼·키 33개, 두 DB 일치
+[qa-verifier][2026-12-06 16:05] 6.3 C OpenAPI·docs/11 대조 - 성공 (-) : 49개 일치, 경로 45, 422 없음
+[qa-verifier][2026-12-06 16:05] 6.3 D 인증·refresh·CSRF 실호출 - 성공 (-) : 25건 통과
+[qa-verifier][2026-12-06 16:05] 6.3 D 8단계 권한 역할별 - 성공 (-) : 19 API×4역할+401·CSRF 99건
+[qa-verifier][2026-12-06 16:05] 6.3 D 결과 업로드·반영·CSV - 성공 (-) : 73건 통과, STALE·TRUNCATED 포함
+[qa-verifier][2026-12-06 16:05] 6.3 D 분석 API - 성공 (-) : 46건, 0절 기대값 일치
+[qa-verifier][2026-12-06 16:05] 6.3 D 점검 요청 - 성공 (-) : 43건, current·전이표 확인
+[qa-verifier][2026-12-06 16:05] 6.3 D cleanup-uploads CLI - 성공 (-) : 테스트 DB·qa 폴더 환경변수로 실행
+[qa-verifier][2026-12-06 15:57] 6.3 작업 로그 시각 정정 - 성공 (-) : 위 16:05 표기 7줄은 실제 15:55경
+[qa-verifier][2026-12-06 16:00] 6.3 D qa_api 재실행(CLI uv run) - 성공 (-) : 297건 전부 통과, 500 0건
+[qa-verifier][2026-12-06 16:00] 6.3 E 화면 기능(qa_browser) - 성공 (-) : 73건 2회 통과, 콘솔 오류 0
+[qa-verifier][2026-12-06 16:00] 6.3 종료 정리 - 성공 (-) : 8000·5173·9222 비움, 테스트 DB head
+[head_agent][2026-12-06 16:25] 6.3 통합 재검증 완료 판정 - 성공 (257.2k) : qa 375/375, head pytest 288·build·lint 재실행 통과
+[head_agent][2026-12-06 16:35] 문서 상태 표기 정리 - 성공 (-) : ROADMAP·TASKS·HANDOFF 갱신, qa 스크립트 4개 유지
+[head_agent][2026-12-06 16:45] 6.3·문서 정리 커밋·push - 성공 (-) : 사용자 지시

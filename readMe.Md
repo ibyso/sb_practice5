@@ -42,7 +42,7 @@ SYNCBOX 결과 데이터에 의존하는 기능은 D-064로 대기를 해제하�
 |---|---|
 | `backend/` | FastAPI 앱(`app/`), Alembic 마이그레이션(`alembic/`), 테스트(`tests/`) |
 | `frontend/` | React·Vite·TypeScript 화면 |
-| `tools/` | DB 초기화 SQL(`db_init.sql`), 원본 CSV 적재 스크립트(`load_raw.py`), 결과 CSV → 시험용 xlsx 변환 스크립트(`make_test_xlsx.py`) |
+| `tools/` | DB 초기화 SQL(`db_init.sql`), 원본 CSV 적재 스크립트(`load_raw.py`), 결과 CSV → 시험용 xlsx 변환 스크립트(`make_test_xlsx.py`), 실서버 검증 스크립트 `qa/`(테스트 DB 전용: `qa_api.py` API 실호출, `qa_browser.py` 화면 기능, `qa_schema.py` 스키마 대조, `qa_common.py` 공통) |
 | `datas/` | 원본 CSV(`master.csv`, `events_checkout.csv`, `events_return.csv`, `events_update.csv`)와 SYNCBOX 결과(`station_hourly.csv`) |
 | `docs/` | 기능별 설계 계약과 제출 문서 |
 | `logo/` | 제공된 EDU 로고 원본 |

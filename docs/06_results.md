@@ -143,7 +143,7 @@
 | net_outflow_count | INT | N | 요청 당시 그 기간 전체(07~10시) 순유출 합(선정 사유 표시용 사본) |
 | reason | VARCHAR(500) | N | 요청 사유 |
 | status | VARCHAR(20) | N | `RECEIVED`(접수) `IN_REVIEW`(검토 중) `DONE`(완료) `ON_HOLD`(보류) |
-| open_key | TINYINT | Y | 미종결(RECEIVED·IN_REVIEW·ON_HOLD)이면 1, DONE이면 NULL |
+| open_key | SMALLINT | Y | 미종결(RECEIVED·IN_REVIEW·ON_HOLD)이면 1, DONE이면 NULL. (2026-12-06 보완) 당초 TINYINT로 적었으나 적용된 0006 마이그레이션이 SMALLINT이므로 코드 기준으로 정정. 값은 1/NULL뿐이라 동작 차이 없음 |
 | version | INT | N | 1부터, 상태 변경마다 +1(낙관적 잠금) |
 | requested_by | BIGINT FK→users | N | INDEX |
 | requested_at | DATETIME | N | INDEX |
@@ -308,6 +308,8 @@
 - `APPLIED` 파일은 지우지 않습니다. 업로드·오류 기록 행은 지우지 않습니다(내부 기록). 관리자·사용자 화면에 이전 업로드 목록이나 파일 다운로드를 제공하지 않습니다.
 
 ## 3. 결과 관리 API (`/api/admin/results`)
+
+> (2026-12-06 보완) 이 문서의 경로 파라미터 `{id}`는 표기용입니다. 실제 이름은 업로드 `{upload_id}`, 점검 요청 `{req_id}`(7.2절)이며 URL과 동작은 같습니다. OpenAPI 기준 표기는 `docs/11_api_spec.md`를 따릅니다.
 
 ### 3.1 목록
 
@@ -567,6 +569,7 @@
   - `RequestDetail = RequestSummary + {net_outflow_count, logs: RequestLog[]}`, `RequestLog = {action, from_status|null, to_status, reason|null, relocation_qty|null, actor_display_name, created_at}`(오래된 순). 사용자 화면에는 처리자의 login_id를 노출하지 않습니다.
   - `AdminRequestSummary = RequestSummary + {requester_login_id, requester_display_name, handled_by_login_id|null}`
   - (2026-12-06 보완) 사용자 행을 찾지 못하면 `requester_login_id`·`requester_display_name`·`actor_display_name`·`actor_login_id`는 null일 수 있습니다(서비스 구현 기준). 화면은 null을 '-'로 표시합니다.
+  - (2026-12-06 보완) 관리자 목록은 `users`와 inner join합니다. `requested_by`는 NOT NULL FK(삭제 시 RESTRICT)이고 회원 삭제 API가 없어(비활성화만 가능) 요청자 행은 항상 존재하므로, 목록에서 빠지는 요청은 없습니다. 위 null 허용은 방어용이며 `requester` 필터가 사용자 열을 쓰기 때문에 join을 유지합니다.
   - `AdminRequestDetail = AdminRequestSummary + {net_outflow_count, current_metrics: {checkout_count, return_count, net_outflow_count}|null, allowed_next: string[], logs: AdminRequestLog[]}` — `current_metrics`는 요청 기간의 현재 활성 결과 값(없으면 null), `allowed_next`는 7.1 표의 가능한 다음 상태, `AdminRequestLog = RequestLog + {actor_login_id}`.
 - 관리자 조회 범위: `ADMIN_REQUESTS.view`면 전체 요청(요청자 역할 무관).
 
