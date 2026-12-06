@@ -46,3 +46,31 @@ export function label(map: Record<string, string>, code: string | null | undefin
   if (code === null || code === undefined || code === '') return '-';
   return map[code] ?? code;
 }
+
+// ---- docs/06 전처리 결과·점검 요청 ----
+/** 업로드 상태 (docs/06 1.5절) */
+export const UPLOAD_STATUS_LABEL: Record<string, string> = {
+  VALID: '검증 통과(반영 대기)',
+  INVALID: '검증 오류',
+  APPLIED: '반영됨',
+  REPLACED: '교체됨',
+  STALE: '더 최근 결과가 있어 반영 안 됨',
+  EXPIRED: '만료됨',
+  FAILED: '반영 실패',
+};
+
+/** 점검 요청 상태 (docs/06 9.1절) */
+export const REQUEST_STATUS_LABEL: Record<string, string> = {
+  RECEIVED: '접수',
+  IN_REVIEW: '검토 중',
+  DONE: '완료',
+  ON_HOLD: '보류',
+};
+
+/** 시간대 필터 선택지 (docs/06 5.1절). value '' 는 전체 */
+export const HOUR_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: '전체' },
+  { value: '07', label: '07시' },
+  { value: '08', label: '08시' },
+  { value: '09', label: '09시' },
+];

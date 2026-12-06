@@ -1,6 +1,7 @@
 # 10 · 요구사항 정의서
 
 - 작성 2026-12-04 · 제출 문서(D-017). 기준: `개발_요구사항.md`, `docs/00_common.md`~`05_frontend.md`, `work/DECISIONS.md`, 실제 코드(`backend/app/`, `frontend/src/App.tsx`).
+- 2026-12-06 갱신(8.8): SYNCBOX 결과 의존 기능을 구현 완료 기준으로 고쳤습니다(D-064 대기 해제, 계약 `docs/06_results.md` D-065).
 - 문서와 코드가 다른 곳은 **코드의 실제 동작**을 적었습니다.
 - 상세 계약: API는 [11_api_spec.md](11_api_spec.md), 테이블은 [12_table_spec.md](12_table_spec.md), 구성은 [13_architecture.md](13_architecture.md)를 봅니다.
 
@@ -24,18 +25,19 @@
 | 권한·메뉴·위임 | 4등급 역할, 메뉴 접근권·기능 실행권 매트릭스, 메뉴 설정(이름·순서·활성), 위임 범위 등록·해제, 권한 변경 기록 | 02_permissions |
 | 회원 | 관리자 회원 목록·검색·필터·상세, 신규 회원 등록, 정보 수정, 상태 변경, 역할 변경, 회원 변경 기록 | 03_members |
 | 원본 데이터 | `tools/load_raw.py`로 원본 CSV 3개를 로컬 DB에 적재, 별도 데이터 관리 화면에서 파일별 조회·기간·헤더 필터·정렬·페이지 | 04_raw_data |
+| SYNCBOX 결과 의존 기능 | 결과 업로드·반영, 대시보드, 대여소 목록·상세, 점검 요청·조치 요청, 오류 행 CSV (2.2절) | 06_results |
 
-### 2.2 대기 (D-004)
+### 2.2 SYNCBOX 결과 의존 기능 (구현, D-064)
 
-SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 **설계 결정만 기록하고 구현은 대기**합니다. 해당 메뉴는 DB와 권한 매트릭스에 등록돼 있고, 화면은 '준비 중 — SYNCBOX 결과 연동 대기' 안내만 표시합니다. 서버 API는 없습니다.
+SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 처음에 대기(D-004)로 두었다가 D-064로 대기를 해제하고 `docs/06_results.md`(D-065) 계약대로 구현했습니다. 리비전 `0006_results`의 테이블 6개와 API 19개(결과 관리 7·분석 6·점검 요청 6)가 있고, 백엔드는 pytest로 확인했습니다. 화면 7개는 `npm run build`·`npm run lint` 통과까지 확인했고 **브라우저 동작 확인은 아직 하지 않았습니다(미확인)**.
 
-| 기능 | 대기 이유와 결정된 설계 |
+| 기능 | 구현 내용 |
 |---|---|
-| 대시보드 | KPI 2개(출근 시간 순유출, 출근 시간 대여 건수), 차트 2개(시간대별 대여·반납, 대여소별 순유출 순위). 활성 `station_hourly` 결과만 사용(D-020). 조회 기간은 `period_start` 드롭다운 + 3시간, 시간대 필터 전체/07/08/09(D-021). 순유출 = Σ대여 − Σ반납, 기간 비교 기본 07시 vs 08시(D-022). |
-| 대여소 목록·상세 | 결과에 없는 대여소는 목록에서 제외, 상세는 '데이터 없음'(D-020). 점검 후보 = 필터 범위의 대여소별 순유출 합 ≥ +10, 동률은 `station_id` 오름차순(D-023). |
-| 결과 업로드(전처리 결과 관리) | `station_hourly` 고정 선택지, 미리보기 시 업로드 ID 발급, 반영 시 재검증, 내용 해시+행 수로 동일 판정, 임시 파일 24시간 뒤 정리(D-024). 결과의 `station_id`가 `raw_stations`에 없으면 오류, 원본 미적재면 검사 생략+경고(D-026). |
-| 점검 요청·조치 요청 | 저장 항목(대여소 ID, 요청 당시 `period_start`, 사유, 상태, `version`, 요청자·시각, 처리자·처리 시각·처리 사유·참고 수량)(D-040). 같은 사용자·대여소·기간의 미종결 요청은 409(D-041). 상태 접수→검토 중→완료/보류, 보류→검토 중 허용, 완료는 종결, 사용자 취소 없음(D-042). |
-| 오류 행 CSV | 웹 업로드 검증 오류(행·열·코드·사유)를 업로드 ID별로 저장해 내려받기. 권한은 전처리 결과 관리 `download`(D-025). |
+| 대시보드 | KPI 2개(출근 시간 순유출, 출근 시간 대여 건수)와 보조 지표(반납 건수·대여소 수·점검 후보 수), 차트 2개(시간대별 대여·반납, 대여소별 순유출 순위 상위 `top`개, 막대 클릭 시 상세 이동). 활성 `station_hourly` 결과만 사용(D-020). 조회 기간은 `period_start` 드롭다운 + 3시간, 시간대 필터 전체/07/08/09(D-021). 순유출 = Σ대여 − Σ반납, 기간 비교(1시간 단위 두 시각, 기본 07시 vs 08시, 차이 부호 표시)(D-022). 기간·시간대·권역·대여소 조건을 KPI·차트에 같이 적용. |
+| 대여소 목록·상세 | 결과에 없는 대여소는 목록에서 제외, 상세는 '선택한 조건에 데이터가 없습니다'(D-020). 점검 후보 = 필터 범위의 대여소별 순유출 합 ≥ +10, 동률은 `station_id` 오름차순(D-023). 목록은 '재배치 점검 후보만 보기'·정렬·페이지, 조회 조건은 쿼리스트링으로 유지. 상세는 합계·시간대별 값(행이 없는 시간대는 0)·후보 사유 문구. |
+| 결과 업로드(전처리 결과 관리) | `station_hourly` 고정 선택지, `.xlsx`(10 MiB·50,000행 이하, `result` 시트) 업로드 → 미리보기 시 업로드 ID 발급과 전체 행 검증 → 반영 시 재검증과 활성 결과 전환(한 트랜잭션, 실패 시 직전 결과 유지), 내용 해시+행 수로 동일 판정(`ALREADY_APPLIED`), 더 최근 업로드가 반영돼 있으면 409 `UPLOAD_STALE`, 미반영 업로드는 24시간 뒤 정리(D-024, `uv run python -m app.cli cleanup-uploads`). 결과의 `station_id`가 `raw_stations`에 없으면 오류, 원본 미적재면 검사 생략+경고(D-026). 현재 결과(기간별 파일명·업로드 시각)와 결과 행 조회. |
+| 점검 요청·조치 요청 | 대여소 상세에서 사유를 입력해 등록. 저장 항목(대여소 ID, 요청 당시 `period_start`, 사유, 상태, `version`, 요청자·시각, 처리자·처리 시각·처리 사유·참고 수량 0~999)(D-040). 같은 사용자·대여소·기간의 미종결 요청은 409 `DUPLICATE_REQUEST`(D-041). 상태 접수→검토 중→완료/보류, 보류→검토 중 허용, 완료는 종결, 완료·보류는 처리 사유 필수, 사용자 취소 없음(D-042). `version` 불일치·불가능한 전이는 409와 현재 상태(`current`) 반환. 처리 이력 기록. |
+| 오류 행 CSV | 웹 업로드 검증 오류(행·열·코드·사유)를 업로드 ID별로 저장(업로드당 10,000건)해 UTF-8 BOM CSV로 내려받기. 권한은 전처리 결과 관리 `download`(D-025). |
 
 ## 3. 역할
 
@@ -56,9 +58,9 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 **설계 �
 
 | code | 기본 이름 | 경로 | 순서 | 사용 가능 기능 | 상태 |
 |---|---|---|---|---|---|
-| `DASHBOARD` | 대시보드 | `/dashboard` | 10 | view | 대기 |
-| `STATIONS` | 대여소 목록 | `/stations`, `/stations/:stationId` | 20 | view, create(점검 요청 등록) | 대기 |
-| `MY_REQUESTS` | 내 점검 요청 | `/my/requests` | 30 | view | 대기 |
+| `DASHBOARD` | 대시보드 | `/dashboard` | 10 | view | 구현 |
+| `STATIONS` | 대여소 목록 | `/stations`, `/stations/:stationId` | 20 | view, create(점검 요청 등록) | 구현 |
+| `MY_REQUESTS` | 내 점검 요청 | `/my/requests` | 30 | view | 구현 |
 
 ### 4.2 관리자 메뉴 (area `ADMIN`)
 
@@ -66,9 +68,9 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 **설계 �
 |---|---|---|---|---|---|
 | `ADMIN_MEMBERS` | 회원 관리 | `/admin/members`, `/admin/members/new`, `/admin/members/:id` | 110 | view, create, update, status | 구현 |
 | `ADMIN_PERMISSIONS` | 권한·메뉴 관리 | `/admin/permissions` | 120 | view, update | 구현 |
-| `ADMIN_RESULTS` | 전처리 결과 관리 | `/admin/results` | 130 | view, apply, download | 대기 |
+| `ADMIN_RESULTS` | 전처리 결과 관리 | `/admin/results` | 130 | view, apply, download | 구현 |
 | `ADMIN_RAW` | 별도 데이터 관리 | `/admin/raw` | 140 | view | 구현 |
-| `ADMIN_REQUESTS` | 조치 요청 관리 | `/admin/requests` | 150 | view, update | 대기 |
+| `ADMIN_REQUESTS` | 조치 요청 관리 | `/admin/requests`, `/admin/requests/:id` | 150 | view, update | 구현 |
 
 ### 4.3 메뉴 밖 화면
 
@@ -145,19 +147,20 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 **설계 �
 
 | 메뉴 | USER | ADMIN | MID_ADMIN | SUPER_ADMIN |
 |---|---|---|---|---|
-| DASHBOARD (대기) | ● view | ● view | ● view | ● 전체 |
-| STATIONS (대기) | ● view·create | ● view·create | ● view·create | ● 전체 |
-| MY_REQUESTS (대기) | ● view | ● view | ● view | ● 전체 |
+| DASHBOARD | ● view | ● view | ● view | ● 전체 |
+| STATIONS | ● view·create | ● view·create | ● view·create | ● 전체 |
+| MY_REQUESTS | ● view | ● view | ● view | ● 전체 |
 | ADMIN_MEMBERS | - | ● view·create | ● view·create·update·status | ● 전체 |
 | ADMIN_PERMISSIONS | - | ● view·update | ● view·update | ● 전체 |
-| ADMIN_RESULTS (대기) | - | ● view | ● view·apply·download | ● 전체 |
+| ADMIN_RESULTS | - | ● view | ● view·apply·download | ● 전체 |
 | ADMIN_RAW | - | ● view | ● view | ● 전체 |
-| ADMIN_REQUESTS (대기) | - | ● view·update | ● view·update | ● 전체 |
+| ADMIN_REQUESTS | - | ● view·update | ● view·update | ● 전체 |
 
 - 실행권 종류: `view`(조회), `create`(등록), `update`(수정), `status`(회원 상태 변경), `download`(다운로드), `apply`(파일 반영)(D-031).
 - 수정권만 회수하면 메뉴와 조회는 유지되고 수정 API만 403 `FUNCTION_FORBIDDEN`. 메뉴 접근권을 회수하거나 메뉴를 비활성화하면 메뉴가 숨겨지고 직접 주소와 관련 API가 403 `MENU_FORBIDDEN`.
 - 서버 검사 순서: 인증(401) → CSRF(403, 변경 요청만) → 메뉴(403) → 기능(403) → 입력 검증(400) → 범위(403 `SCOPE_FORBIDDEN`) → 업무 처리.
 - 초기 위임은 없습니다. 최고관리자가 위임하기 전까지 중간·일반 관리자는 권한 화면을 **조회만** 할 수 있습니다(`update` 실행권은 있지만 위임 범위가 비어 있어 모든 `editable_*`가 false).
+- SYNCBOX 결과 의존 기능의 API별 권한(06_results 8절): 결과 업로드·미리보기·오류 목록·반영은 `ADMIN_RESULTS.apply`, 오류 행 CSV는 `ADMIN_RESULTS.download`, 현재 결과·결과 행은 `ADMIN_RESULTS.view`, 기간·권역 선택지는 `DASHBOARD.view`·`STATIONS.view`·`ADMIN_RESULTS.view` 중 하나, 점검 요청 등록은 `STATIONS.create`, 내 요청은 `MY_REQUESTS.view`(본인 것만, 타인 요청 상세 403 `FORBIDDEN`), 조치 요청 상태 변경은 `ADMIN_REQUESTS.update`. 이 API들은 역할의 메뉴 접근권 + 실행권만 보며 위임은 적용하지 않습니다.
 
 ### 6.2 권한 변경 규칙
 
@@ -203,5 +206,5 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 **설계 �
 - 시간대는 KST 고정. DB는 `DATETIME`(초 단위), API 일시는 `YYYY-MM-DD HH:mm:ss` 문자열만 허용.
 - ID는 응답에서 문자열. 목록은 `{items, total, page, size}` 페이지 형식.
 - 값을 조용히 바꾸지 않음. 허용된 정규화(아이디·표시 이름·이메일 앞뒤 공백 제거, 아이디·이메일 소문자화, 휴대전화 공백·하이픈 제거)만 수행하고, 비밀번호는 가공하지 않음.
-- 오류는 공통 JSON `{code, message, field, errors, trace_id}`(11_api_spec 2절).
+- 오류는 공통 JSON `{code, message, field, errors, trace_id}`(11_api_spec 2절). 결과 반영의 행 오류는 `row`, 점검 요청 상태 변경의 409는 현재 상태 `current`를 함께 돌려줍니다.
 - 비밀값(DB 접속 정보 등)은 프로젝트 루트 `.env`에만 두고 저장소·문서에는 키 이름만 적음(D-019).

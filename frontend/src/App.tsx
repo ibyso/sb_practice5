@@ -8,13 +8,19 @@ import { LoginPage } from './pages/LoginPage';
 import { MePage } from './pages/MePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { PasswordPage } from './pages/PasswordPage';
-import { PendingPage } from './pages/PendingPage';
 import { SignupPage } from './pages/SignupPage';
 import { MemberDetailPage } from './pages/admin/MemberDetailPage';
 import { MemberListPage } from './pages/admin/MemberListPage';
 import { MemberNewPage } from './pages/admin/MemberNewPage';
 import { PermissionsPage } from './pages/admin/PermissionsPage';
 import { RawDataPage } from './pages/admin/RawDataPage';
+import { RequestDetailPage } from './pages/admin/RequestDetailPage';
+import { RequestListPage } from './pages/admin/RequestListPage';
+import { ResultsPage } from './pages/admin/ResultsPage';
+import { DashboardPage } from './pages/analytics/DashboardPage';
+import { StationDetailPage } from './pages/analytics/StationDetailPage';
+import { StationListPage } from './pages/analytics/StationListPage';
+import { MyRequestsPage } from './pages/requests/MyRequestsPage';
 
 export default function App() {
   return (
@@ -31,14 +37,14 @@ export default function App() {
               <Route path="/me" element={<MePage />} />
               <Route path="/me/password" element={<PasswordPage />} />
 
-              {/* 사용자 분석·요청: SYNCBOX 결과 연동 대기 */}
-              <Route path="/dashboard" element={<RequireMenu code="DASHBOARD"><PendingPage code="DASHBOARD" /></RequireMenu>} />
-              <Route path="/stations" element={<RequireMenu code="STATIONS"><PendingPage code="STATIONS" /></RequireMenu>} />
+              {/* 사용자 분석·요청 (docs/06 9.2절) */}
+              <Route path="/dashboard" element={<RequireMenu code="DASHBOARD"><DashboardPage /></RequireMenu>} />
+              <Route path="/stations" element={<RequireMenu code="STATIONS"><StationListPage /></RequireMenu>} />
               <Route
                 path="/stations/:stationId"
-                element={<RequireMenu code="STATIONS"><PendingPage code="STATIONS" /></RequireMenu>}
+                element={<RequireMenu code="STATIONS"><StationDetailPage /></RequireMenu>}
               />
-              <Route path="/my/requests" element={<RequireMenu code="MY_REQUESTS"><PendingPage code="MY_REQUESTS" /></RequireMenu>} />
+              <Route path="/my/requests" element={<RequireMenu code="MY_REQUESTS"><MyRequestsPage /></RequireMenu>} />
 
               {/* 관리자 */}
               <Route path="/admin/members" element={<RequireMenu code="ADMIN_MEMBERS"><MemberListPage /></RequireMenu>} />
@@ -49,8 +55,12 @@ export default function App() {
               <Route path="/admin/members/:id" element={<RequireMenu code="ADMIN_MEMBERS"><MemberDetailPage /></RequireMenu>} />
               <Route path="/admin/permissions" element={<RequireMenu code="ADMIN_PERMISSIONS"><PermissionsPage /></RequireMenu>} />
               <Route path="/admin/raw" element={<RequireMenu code="ADMIN_RAW"><RawDataPage /></RequireMenu>} />
-              <Route path="/admin/results" element={<RequireMenu code="ADMIN_RESULTS"><PendingPage code="ADMIN_RESULTS" /></RequireMenu>} />
-              <Route path="/admin/requests" element={<RequireMenu code="ADMIN_REQUESTS"><PendingPage code="ADMIN_REQUESTS" /></RequireMenu>} />
+              <Route path="/admin/results" element={<RequireMenu code="ADMIN_RESULTS"><ResultsPage /></RequireMenu>} />
+              <Route path="/admin/requests" element={<RequireMenu code="ADMIN_REQUESTS"><RequestListPage /></RequireMenu>} />
+              <Route
+                path="/admin/requests/:id"
+                element={<RequireMenu code="ADMIN_REQUESTS"><RequestDetailPage /></RequireMenu>}
+              />
 
               <Route path="*" element={<NotFoundPage />} />
             </Route>

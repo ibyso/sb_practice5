@@ -11,11 +11,12 @@
 4. [백엔드 (FastAPI)](#4-백엔드-fastapi)
 5. [최초 관리자 생성](#5-최초-관리자-생성)
 6. [원본 CSV 적재](#6-원본-csv-적재)
-7. [프런트엔드 (React·Vite)](#7-프런트엔드-reactvite)
-8. [쿠키 로그인과 CORS](#8-쿠키-로그인과-cors)
-9. [날짜·시간 규칙](#9-날짜시간-규칙)
-10. [이미지 출처와 사용 위치](#10-이미지-출처와-사용-위치)
-11. [제출 문서 위치](#11-제출-문서-위치)
+7. [SYNCBOX 결과 반영](#7-syncbox-결과-반영)
+8. [프런트엔드 (React·Vite)](#8-프런트엔드-reactvite)
+9. [쿠키 로그인과 CORS](#9-쿠키-로그인과-cors)
+10. [날짜·시간 규칙](#10-날짜시간-규칙)
+11. [이미지 출처와 사용 위치](#11-이미지-출처와-사용-위치)
+12. [제출 문서 위치](#12-제출-문서-위치)
 
 ---
 
@@ -28,9 +29,12 @@
 | 권한·메뉴 | 역할별 메뉴 접근권·기능 실행권, 권한 위임 | 구현 |
 | 회원 관리 | 관리자 회원 목록·상세·신규 등록·상태 변경 | 구현 |
 | 원본 데이터 | 적재 스크립트(`tools/load_raw.py`)와 관리자 원본 조회 화면 | 구현 |
-| SYNCBOX 결과 의존 기능 | 대시보드(KPI·차트·기간 비교), 대여소 목록·상세, 결과 업로드·반영, 점검 요청·조치 요청 관리 | 대기 |
+| 전처리 결과 관리 | 결과 xlsx 업로드·미리보기·검증·반영, 현재 결과·결과 행 조회, 오류 행 CSV 다운로드, 임시·이전 파일 정리 명령(`cleanup-uploads`) | 구현 |
+| 대시보드 | KPI 2개(출근 시간 순유출·대여 건수)와 보조 지표, 차트 2개(시간대별 대여·반납, 대여소별 순유출 순위), 기간 비교 | 구현 |
+| 대여소 목록·상세 | 기간·시간대·권역 필터, 재배치 점검 후보(순유출 합 ≥ +10)만 보기, 정렬·페이지, 상세의 시간대별 값·후보 사유 | 구현 |
+| 점검 요청·조치 요청 관리 | 대여소 상세에서 점검 요청 등록, 내 점검 요청 조회, 관리자 요청 목록·상세·상태 변경(409 충돌 시 현재 상태 반환) | 구현 |
 
-SYNCBOX 결과 데이터에 의존하는 기능은 설계 계약만 작성했고, 구현은 대기 중입니다(`work/DECISIONS.md` D-004, `work/TASKS.md` T4).
+SYNCBOX 결과 데이터에 의존하는 기능은 D-064로 대기를 해제하고 `docs/06_results.md`(D-065) 계약대로 구현했습니다. 백엔드는 pytest로 확인했고, 화면은 `npm run build`·`npm run lint` 통과까지 확인했습니다. 화면의 브라우저 동작 확인은 아직 하지 않았습니다(미확인).
 
 ### 폴더 구성
 
@@ -38,7 +42,7 @@ SYNCBOX 결과 데이터에 의존하는 기능은 설계 계약만 작성했고
 |---|---|
 | `backend/` | FastAPI 앱(`app/`), Alembic 마이그레이션(`alembic/`), 테스트(`tests/`) |
 | `frontend/` | React·Vite·TypeScript 화면 |
-| `tools/` | DB 초기화 SQL(`db_init.sql`), 원본 CSV 적재 스크립트(`load_raw.py`) |
+| `tools/` | DB 초기화 SQL(`db_init.sql`), 원본 CSV 적재 스크립트(`load_raw.py`), 결과 CSV → 시험용 xlsx 변환 스크립트(`make_test_xlsx.py`) |
 | `datas/` | 원본 CSV(`master.csv`, `events_checkout.csv`, `events_return.csv`, `events_update.csv`)와 SYNCBOX 결과(`station_hourly.csv`) |
 | `docs/` | 기능별 설계 계약과 제출 문서 |
 | `logo/` | 제공된 EDU 로고 원본 |
@@ -83,7 +87,7 @@ FLUSH PRIVILEGES;
 | `COOKIE_SECURE` | 선택 | 인증 쿠키의 `Secure` 속성. 로컬 HTTP에서는 `false` | `false` |
 | `ACCESS_TOKEN_MINUTES` | 선택 | `session_token`(ACCESS) 수명(분) | `15` |
 | `REFRESH_IDLE_MINUTES` | 선택 | `refresh_token` 유휴 만료(분) | `30` |
-| `UPLOAD_DIR` | 선택 | 업로드 파일 저장 폴더(결과 업로드 단계에서 사용) | `storage/uploads` |
+| `UPLOAD_DIR` | 선택 | 결과 업로드 파일 저장 폴더. 상대 경로면 `backend/` 기준이며 파일은 `<UPLOAD_DIR>/results/<업로드 ID>.xlsx`로 저장 | `storage/uploads` |
 | `SEED_ADMIN_LOGIN_ID` | 선택 | 최초 최고관리자 아이디. 없으면 콘솔에서 입력 | 없음 |
 | `SEED_ADMIN_PASSWORD` | 선택 | 최초 최고관리자 비밀번호. 없으면 콘솔에서 숨김 입력 | 없음 |
 
@@ -97,7 +101,7 @@ FLUSH PRIVILEGES;
 ```bash
 cd backend
 uv sync                          # 의존성 설치 (backend/.venv)
-uv run alembic upgrade head      # 스키마 적용 (head: 0005_raw_coord_scale)
+uv run alembic upgrade head      # 스키마 적용 (head: 0006_results)
 uv run alembic current           # 적용 리비전 확인
 uv run python -m uvicorn app.main:app --host localhost --port 8000
 ```
@@ -109,7 +113,7 @@ uv run python -m uvicorn app.main:app --host localhost --port 8000
 | API 문서 | http://localhost:8000/docs (Swagger UI), http://localhost:8000/openapi.json |
 | 앱 진입점 | `backend/app/main.py`의 `app` (`app.main:app`) |
 
-마이그레이션 리비전: `0001_auth` → `0002_permissions` → `0003_members` → `0004_raw_data` → `0005_raw_coord_scale`.
+마이그레이션 리비전: `0001_auth` → `0002_permissions` → `0003_members` → `0004_raw_data` → `0005_raw_coord_scale` → `0006_results`.
 
 ### 테스트
 
@@ -118,7 +122,7 @@ cd backend
 uv run pytest -q
 ```
 
-테스트는 `TEST_DATABASE_URL`의 테스트 DB만 사용하며, 개발 DB 접속을 시도하면 실패하도록 막혀 있습니다. 작성 시점 결과는 `234 passed`입니다.
+테스트는 `TEST_DATABASE_URL`의 테스트 DB만 사용하며, 개발 DB 접속을 시도하면 실패하도록 막혀 있습니다. 작성 시점 결과는 `288 passed`입니다.
 
 ## 5. 최초 관리자 생성
 
@@ -165,7 +169,7 @@ uv run python ../tools/load_raw.py --data-dir ../datas --use-test-db   # 테스�
 | `events_checkout.csv` | `raw_bike_checkouts` | 25,000 |
 | `events_return.csv` | `raw_bike_returns` | 25,000 |
 
-- `events_update.csv`(갱신 입력 2행)는 적재하지 않습니다(D-027). `station_hourly.csv`는 SYNCBOX 결과 파일이며 이 스크립트의 대상이 아닙니다.
+- `events_update.csv`(갱신 입력 2행)는 적재하지 않습니다(D-027). `station_hourly.csv`는 SYNCBOX 결과 파일이며 이 스크립트의 대상이 아닙니다(7절의 웹 업로드로 반영).
 - 파일은 UTF-8(BOM 허용)로 읽고, 모든 값을 문자열로 읽은 뒤 검증해서 변환합니다. 값을 고쳐서 넣지 않습니다(좌표는 소수 15자리까지 반올림 없이 저장, D-060).
 - 한 파일은 한 트랜잭션이며 1,000행 단위로 넣습니다.
 - 같은 sha256의 파일이 이미 적재돼 있으면 `[건너뜀]`을 출력하고 넘어갑니다.
@@ -191,7 +195,79 @@ uv run python ../tools/load_raw.py --data-dir ../datas --use-test-db   # 테스�
 
 헤더가 표준과 정확히 같지 않은 파일은 적재하지 않습니다.
 
-## 7. 프런트엔드 (React·Vite)
+## 7. SYNCBOX 결과 반영
+
+SYNCBOX 결과(`station_hourly`)는 스크립트가 아니라 **전처리 결과 관리 화면**(`/admin/results`)에서 `.xlsx` 파일을 올려 반영합니다(`docs/06_results.md` 2·3절). 결과의 `station_id`를 `raw_stations`와 대조하므로(D-026) 6절의 원본 적재를 먼저 합니다. 원본이 적재되지 않았으면 이 검사를 생략하고 경고 `RAW_STATIONS_EMPTY`를 붙입니다.
+
+### 7.1 결과 CSV를 xlsx로 변환
+
+웹 업로드는 `.xlsx`만 받으므로 `datas/station_hourly.csv`를 `tools/make_test_xlsx.py`로 변환합니다. 작업 디렉터리는 `backend/`입니다.
+
+```bash
+cd backend
+uv run python ../tools/make_test_xlsx.py --src ../datas/station_hourly.csv --out storage/station_hourly.xlsx
+```
+
+| 인자 | 설명 |
+|---|---|
+| `--src` | 필수. 원본 CSV(UTF-8, BOM 허용). 모든 값을 문자열로 읽음 |
+| `--out` | 필수. 출력 `.xlsx` 경로. **저장소 안이면 `backend/storage/` 아래만 허용**(Git 제외 폴더). 기존 파일은 덮어씀 |
+| `--case` | 선택, 기본 `valid`(원본 그대로). 그 밖의 값은 오류 케이스 시험용(`docs/06_results.md` 10.2절) |
+| `--rows N` | 선택. 앞 N 데이터 행만(1 이상) |
+| `--text-numbers` | 선택. 정수 열도 문자열 셀로 저장 |
+| `--datetime-cells` | 선택. 일시 열을 datetime 셀로 저장 |
+
+- 시트 이름은 `result`, 1행 헤더는 원본 CSV 순서 그대로입니다. ID·이름·일시는 문자열 셀이라 `station_id`의 앞자리 0이 유지됩니다.
+- DB에 접속하지 않고 비밀값을 읽지 않습니다. 종료 코드: 성공 0(`생성: <경로> (case=valid, N바이트)` 출력), 인자·입력 오류 1.
+
+### 7.2 업로드·미리보기·반영
+
+1. `ADMIN_RESULTS.apply` 권한이 있는 관리자(초기값: 중간관리자, 최고관리자)로 로그인합니다.
+2. **전처리 결과 관리**(`/admin/results`)에서 결과 종류·출력 Pin(각각 `station_hourly` 고정 선택지)을 고르고, 7.1에서 만든 파일을 선택한 뒤 **미리보기**를 누릅니다(`POST /api/admin/results/uploads`).
+   - 파일 유형·크기(10 MiB 이하)·`result` 시트·헤더·행 수(1~50,000행) 오류는 400으로 바로 표시되고 업로드 기록이 남지 않습니다.
+   - 통과하면 업로드 ID가 발급되고 기준 기간, 전체 행 수, 앞 10행, 경고, 행 오류 목록이 표시됩니다. 이 단계에서는 현재 결과가 바뀌지 않습니다.
+3. 오류가 없으면 **반영**을 누릅니다(`POST /api/admin/results/uploads/{id}/apply`). 서버가 저장 파일을 다시 검증한 뒤 같은 기준 기간의 활성 결과를 한 트랜잭션에서 전환합니다. 실패하면 직전 결과가 그대로 유지됩니다.
+4. 미리보기 후 24시간이 지나면 반영할 수 없습니다(409 `UPLOAD_EXPIRED`). 다시 업로드합니다.
+
+개발 DB에 `datas/station_hourly.csv` 전체를 반영한 결과는 `station_hourly` 6,998행, 대여소 2,643곳입니다.
+
+### 7.3 오류 행 CSV 다운로드
+
+행 오류가 있는 업로드는 미리보기의 **오류 행 CSV 다운로드** 버튼(`ADMIN_RESULTS.download` 권한, 초기값: 중간관리자, 최고관리자)으로 내려받습니다(`GET /api/admin/results/uploads/{id}/errors.csv`).
+
+- 파일명 `station_hourly_errors_<업로드 ID>.csv`, UTF-8 BOM 포함, 줄 끝 `\r\n`, 열 `upload_id,row_no,column,code,message`.
+- 셀 원문 값은 넣지 않습니다. 저장 상한(업로드당 10,000건)을 넘으면 마지막 줄에 `TRUNCATED` 행이 붙습니다.
+- 파일 수준 오류(400)는 업로드 기록이 없으므로 CSV가 없고, 화면의 오류 목록으로만 확인합니다.
+
+### 7.4 임시·이전 파일 정리 (`cleanup-uploads`)
+
+```bash
+cd backend
+uv run python -m app.cli cleanup-uploads
+```
+
+`backend/app/cli.py`의 `cleanup-uploads`는 현재 시각(KST) 기준으로 정리를 실행하고 `정리 완료: 만료 N건, 파일 삭제 재시도 N건, 임시·고아 파일 N건`을 출력합니다(종료 코드 0). 같은 정리는 미리보기 요청마다 자동으로도 실행됩니다.
+
+| 대상 | 처리 |
+|---|---|
+| `VALID` 상태로 24시간 지난 업로드 | `EXPIRED`로 바꾸고 저장 파일 삭제 |
+| `INVALID`·`REPLACED`·`STALE`·`EXPIRED`·`FAILED`인데 파일이 남은 업로드 | 파일 삭제 재시도 |
+| `<UPLOAD_DIR>/results/`의 `.part`·DB에 없는 파일 중 24시간 지난 것 | 삭제 |
+
+- 현재 반영된(`APPLIED`) 파일과 업로드·오류 기록 행은 지우지 않습니다.
+
+### 7.5 재반영·재적재
+
+| 상황 | 방법과 결과 |
+|---|---|
+| 같은 결과를 다시 반영 | 같은 파일(또는 행·열 순서만 다른 같은 내용)을 다시 미리보기 → 반영하면 `ALREADY_APPLIED`('이미 반영됨'). 집계 행은 그대로 두고 현재 파일명·업로드 시각만 새 업로드로 바뀝니다(내용 해시 + 행 수로 판정, D-024) |
+| 내용이 바뀐 결과로 교체 | 같은 기준 기간의 새 파일을 미리보기 → 반영하면 `APPLIED`. 그 기간의 이전 집계 행을 지우고 새 행으로 바꿉니다. 다른 기간의 결과는 그대로입니다 |
+| 먼저 올린 업로드를 나중에 반영 | 같은 기간에 더 최근 업로드가 이미 반영돼 있으면 409 `UPLOAD_STALE`, 현재 결과 유지 |
+| 원본 CSV 재적재 | 6절의 `--replace`로 다시 적재합니다. 이미 반영된 결과는 바뀌지 않으며, `station_id` 대조(D-026)는 다음 미리보기·반영 때 현재 `raw_stations` 기준으로 다시 합니다 |
+
+- 반영된 결과를 지우는 API·명령은 없습니다(`docs/06_results.md` Q-14).
+
+## 8. 프런트엔드 (React·Vite)
 
 작업 디렉터리는 `frontend/`입니다. 백엔드와 별도 터미널에서 실행합니다.
 
@@ -210,7 +286,7 @@ npm run lint                                                 # oxlint
 
 Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으로 직접 요청하고, 모든 요청에 `credentials: "include"`를 지정해 쿠키를 보냅니다. API 주소를 바꾸려면 `frontend/.env.local` 등에 `VITE_API_BASE`를 지정하고, 백엔드 `FRONTEND_ORIGIN`도 프런트 주소와 맞춥니다.
 
-## 8. 쿠키 로그인과 CORS
+## 9. 쿠키 로그인과 CORS
 
 ### 인증 쿠키 (`docs/01_auth.md` 2절, D-039)
 
@@ -236,14 +312,15 @@ Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으
 | `allow_credentials` | `True` |
 | `allow_methods` | `GET, POST, PUT, PATCH, DELETE` |
 | `allow_headers` | `Content-Type, X-CSRF-Token` |
+| `expose_headers` | `Content-Disposition` (오류 행 CSV 파일명 전달) |
 
-## 9. 날짜·시간 규칙
+## 10. 날짜·시간 규칙
 
 - 시간대는 `Asia/Seoul`(KST, UTC+09:00)로 고정합니다. DB는 초 단위 `DATETIME`이며 연결마다 `SET time_zone = '+09:00'`을 적용합니다.
 - API 입력·응답의 일시는 `YYYY-MM-DD HH:mm:ss` 문자열만 씁니다. 날짜만, `T` 구분자, 타임존 접미사, 소수 초, 없는 날짜는 400 `INVALID_DATETIME`입니다.
 - 범위 조건은 `시작 <= 값 < 종료`이며 시작 ≥ 종료면 400 `INVALID_RANGE`입니다(`docs/00_common.md` 3절).
 
-## 10. 이미지 출처와 사용 위치
+## 11. 이미지 출처와 사용 위치
 
 | 이미지 | 파일 | 사용 위치 | 출처 |
 |---|---|---|---|
@@ -252,7 +329,7 @@ Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으
 
 이미지 import 위치는 `frontend/src/assets/index.ts` 한 곳에 모아 두었습니다.
 
-## 11. 제출 문서 위치
+## 12. 제출 문서 위치
 
 | 문서 | 경로 |
 |---|---|
@@ -261,4 +338,4 @@ Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으
 | 테이블 정의서 | [docs/12_table_spec.md](docs/12_table_spec.md) |
 | 아키텍처 구성도 | [docs/13_architecture.md](docs/13_architecture.md) |
 
-기능별 설계 계약은 `docs/00_common.md`~`docs/05_frontend.md`에 있습니다.
+기능별 설계 계약은 `docs/00_common.md`~`docs/06_results.md`에 있습니다.

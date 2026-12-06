@@ -4,6 +4,7 @@
 // - 401 TOKEN_EXPIRED → single-flight refresh → 원 요청 1회 재시도
 // - refresh 실패 → 등록된 세션 만료 처리기 호출(상태 초기화 + /login 이동)
 // - 오류는 ApiError 로 throw, 네트워크 실패는 status 0
+// - api.upload(FormData)·api.download(Blob + 파일명) 도 같은 request 경로를 씁니다(docs/06 9.1)
 import type { FieldErrorItem, MeResponse } from './types';
 
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000';
@@ -15,6 +16,8 @@ export class ApiError extends Error {
   errors?: FieldErrorItem[];
   row?: unknown;
   traceId?: string | null;
+  /** 409 응답의 현재 상태 (docs/06 7.2 Q-18, 예: VERSION_CONFLICT·INVALID_TRANSITION) */
+  current?: Record<string, unknown> | null;
 
   constructor(init: {
     status: number;
@@ -24,6 +27,7 @@ export class ApiError extends Error {
     errors?: FieldErrorItem[];
     row?: unknown;
     traceId?: string | null;
+    current?: Record<string, unknown> | null;
   }) {
     super(init.message);
     this.name = 'ApiError';
@@ -33,6 +37,7 @@ export class ApiError extends Error {
     this.errors = init.errors;
     this.row = init.row;
     this.traceId = init.traceId;
+    this.current = init.current;
   }
 }
 
@@ -45,7 +50,12 @@ export type QueryValue = string | number | boolean | null | undefined;
 
 export interface RequestOptions {
   query?: Record<string, QueryValue>;
+  /** JSON 본문 (formData 와 함께 쓰지 않음) */
   body?: unknown;
+  /** multipart/form-data 본문. Content-Type 은 브라우저가 boundary 와 함께 정합니다(직접 지정 금지). */
+  formData?: FormData;
+  /** 'blob' 이면 성공 응답을 DownloadResult 로 돌려줍니다(실패 응답은 JSON 오류 → ApiError). */
+  responseType?: 'json' | 'blob';
   /** true면 401 TOKEN_EXPIRED 자동 refresh·세션 만료 처리를 하지 않음 (앱 시작 me 조회 등) */
   noAuthRecovery?: boolean;
 }
@@ -123,6 +133,7 @@ function toApiError(status: number, body: unknown): ApiError {
         errors: Array.isArray(b.errors) ? (b.errors as FieldErrorItem[]) : undefined,
         row: b.row,
         traceId: typeof b.trace_id === 'string' ? b.trace_id : null,
+        current: b.current && typeof b.current === 'object' ? (b.current as Record<string, unknown>) : null,
       });
     }
   }
@@ -136,11 +147,36 @@ function toApiError(status: number, body: unknown): ApiError {
   });
 }
 
+/** 파일 다운로드 응답 (docs/06 9.1) */
+export interface DownloadResult {
+  blob: Blob;
+  /** Content-Disposition 의 파일명. 헤더가 없거나 읽을 수 없으면 null */
+  fileName: string | null;
+}
+
+/** Content-Disposition 에서 파일명을 꺼냅니다. filename* (RFC 5987) 을 우선합니다. */
+export function parseContentDispositionFileName(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      // 해석할 수 없으면 일반 filename 으로 넘어갑니다.
+    }
+  }
+  const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(header);
+  if (quoted) return quoted[1].replace(/\\(.)/g, '$1');
+  const plain = /filename\s*=\s*([^;]+)/i.exec(header);
+  return plain ? plain[1].trim() : null;
+}
+
 /** 저수준 요청 1회 (재시도·refresh 없음) */
 async function send<T>(method: Method, path: string, opts: RequestOptions): Promise<T> {
   const headers: Record<string, string> = {};
   const mutating = method !== 'GET';
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  // FormData 는 Content-Type 을 넣지 않아야 브라우저가 multipart boundary 를 붙입니다.
+  if (opts.body !== undefined && opts.formData === undefined) headers['Content-Type'] = 'application/json';
   if (mutating && !CSRF_EXEMPT.has(path)) {
     headers['X-CSRF-Token'] = await ensureCsrfToken();
   }
@@ -150,7 +186,7 @@ async function send<T>(method: Method, path: string, opts: RequestOptions): Prom
       method,
       credentials: 'include',
       headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: opts.formData ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
     });
   } catch {
     throw new ApiError({
@@ -158,6 +194,23 @@ async function send<T>(method: Method, path: string, opts: RequestOptions): Prom
       code: 'NETWORK_ERROR',
       message: '서버에 연결할 수 없습니다. 네트워크 상태를 확인하세요.',
     });
+  }
+  if (opts.responseType === 'blob' && res.ok) {
+    let blob: Blob;
+    try {
+      blob = await res.blob();
+    } catch {
+      throw new ApiError({
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: '파일을 받는 중 연결이 끊어졌습니다. 다시 시도하세요.',
+      });
+    }
+    const result: DownloadResult = {
+      blob,
+      fileName: parseContentDispositionFileName(res.headers.get('Content-Disposition')),
+    };
+    return result as T;
   }
   const body = await parseBody(res);
   if (!res.ok) throw toApiError(res.status, body);
@@ -259,4 +312,9 @@ export const api = {
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
   delete: <T>(path: string) => request<T>('DELETE', path, {}),
+  /** multipart 업로드(POST). CSRF·refresh·재시도 규칙은 request 와 같습니다. */
+  upload: <T>(path: string, formData: FormData) => request<T>('POST', path, { formData }),
+  /** 파일 다운로드(GET). 성공 시 Blob + 파일명, 실패 시 JSON 오류를 ApiError 로 throw. */
+  download: (path: string, query?: Record<string, QueryValue>) =>
+    request<DownloadResult>('GET', path, { query, responseType: 'blob' }),
 };

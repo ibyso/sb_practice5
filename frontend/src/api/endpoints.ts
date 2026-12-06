@@ -1,6 +1,23 @@
-// API 경로 모음 (docs/01~04). 모든 요청은 client.ts 래퍼를 통합니다.
+// API 경로 모음 (docs/01~04, docs/06). 모든 요청은 client.ts 래퍼를 통합니다.
 import { api, type QueryValue } from './client';
 import type {
+  ActiveResult,
+  AdminRequestDetail,
+  AdminRequestSummary,
+  ApplyResult,
+  CompareResponse,
+  DashboardResponse,
+  PeriodOption,
+  RegionOption,
+  RequestCreateBody,
+  RequestDetail,
+  RequestStatusChangeBody,
+  RequestSummary,
+  ResultRowPage,
+  StationDetailResponse,
+  StationPage,
+  UploadError,
+  UploadPreview,
   AdminMenu,
   Delegation,
   DelegationCandidate,
@@ -86,3 +103,59 @@ export const rawApi = {
   returns: (q: Query) => api.get<RawPage<RawEvent>>('/api/admin/raw/returns', q),
 };
 
+
+// ---- 06_results 3·4절: 전처리 결과 관리 ----
+/** 결과 종류·출력 Pin 고정 선택지 (docs/06 1절, D-024) */
+export const RESULT_KIND = 'station_hourly';
+export const OUTPUT_PIN = 'station_hourly';
+
+export const resultsApi = {
+  /** 미리보기 업로드 (multipart: result_kind, output_pin, file) → 201 UploadPreview */
+  upload: (body: { result_kind: string; output_pin: string; file: File }) => {
+    const fd = new FormData();
+    fd.append('result_kind', body.result_kind);
+    fd.append('output_pin', body.output_pin);
+    fd.append('file', body.file);
+    return api.upload<UploadPreview>('/api/admin/results/uploads', fd);
+  },
+  getUpload: (id: string) => api.get<UploadPreview>(`/api/admin/results/uploads/${encodeURIComponent(id)}`),
+  errors: (id: string, q: Query) =>
+    api.get<Page<UploadError>>(`/api/admin/results/uploads/${encodeURIComponent(id)}/errors`, q),
+  apply: (id: string) => api.post<ApplyResult>(`/api/admin/results/uploads/${encodeURIComponent(id)}/apply`),
+  /** 오류 행 CSV (ADMIN_RESULTS.download) → Blob + 파일명 */
+  errorsCsv: (id: string) => api.download(`/api/admin/results/uploads/${encodeURIComponent(id)}/errors.csv`),
+  current: () => api.get<ActiveResult[]>('/api/admin/results/current'),
+  rows: (q: Query) => api.get<ResultRowPage>('/api/admin/results/rows', q),
+};
+
+// ---- 06_results 6절: 분석 ----
+export const analyticsApi = {
+  periods: () => api.get<PeriodOption[]>('/api/results/periods'),
+  regions: (period_start?: string | null) => api.get<RegionOption[]>('/api/results/regions', { period_start }),
+  /** q: period_start, hour, region_id, station_id, top */
+  dashboard: (q: Query) => api.get<DashboardResponse>('/api/dashboard', q),
+  /** q: base_hour_start, compare_hour_start, region_id, station_id */
+  compare: (q: Query) => api.get<CompareResponse>('/api/dashboard/compare', q),
+  /** q: period_start, hour, region_id, station_id, station_name, candidate_only, sort, page, size */
+  stations: (q: Query) => api.get<StationPage>('/api/stations', q),
+  /** q: period_start, hour */
+  station: (stationId: string, q: Query) =>
+    api.get<StationDetailResponse>(`/api/stations/${encodeURIComponent(stationId)}`, q),
+};
+
+// ---- 06_results 7절: 점검 요청 ----
+export const requestsApi = {
+  create: (stationId: string, body: RequestCreateBody) =>
+    api.post<RequestDetail>(`/api/stations/${encodeURIComponent(stationId)}/requests`, body),
+  /** q: status, sort, page, size (본인 것만) */
+  myList: (q: Query) => api.get<Page<RequestSummary>>('/api/my/requests', q),
+  myGet: (id: string) => api.get<RequestDetail>(`/api/my/requests/${encodeURIComponent(id)}`),
+};
+
+export const adminRequestsApi = {
+  /** q: status, station_id, station_name, region_id, requester, requested_from, requested_to, sort, page, size */
+  list: (q: Query) => api.get<Page<AdminRequestSummary>>('/api/admin/requests', q),
+  get: (id: string) => api.get<AdminRequestDetail>(`/api/admin/requests/${encodeURIComponent(id)}`),
+  changeStatus: (id: string, body: RequestStatusChangeBody) =>
+    api.put<AdminRequestDetail>(`/api/admin/requests/${encodeURIComponent(id)}/status`, body),
+};

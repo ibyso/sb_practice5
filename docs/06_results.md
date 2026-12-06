@@ -449,6 +449,7 @@
 - 차트 1 `hourly`: 필터 시간대에 해당하는 시간대(전체면 3개, `hour` 지정 시 1개)를 시각 순으로. 5.2 0 채움 규칙.
 - 차트 2 `ranking`: 범위 대여소별 순유출 합 **내림차순, 동률 station_id 오름차순** 상위 `top`개. `rank`는 1부터 연속 번호(동률도 다른 번호).
 - 범위 행 없음 → `has_rows: false`, `kpi: null`, `hourly: []`, `ranking: []` → '조건에 맞는 데이터가 없습니다'. 실제 합이 0이면 0으로 응답합니다.
+  - (2026-12-06 보완) `has_rows`의 "범위"는 **시간대(`hour`)를 뺀** 기간·권역·대여소 조건 기준입니다. 선택한 시간대에만 행이 없으면 `has_rows: true`이고 값은 0입니다. 6.5 상세도 같습니다.
 - 활성 결과 없음 → `result: null`, `filter: null`, `has_rows: false`, 나머지 null/빈 배열.
 
 ### 6.3 기간 비교 `GET /api/dashboard/compare` (D-022)
@@ -554,6 +555,7 @@
 - 입력 검증(400): DONE·ON_HOLD인데 reason이 null 또는 공백만 → `VALIDATION_ERROR`(`REQUIRED`, field `reason`).
 - 처리: `begin_locking(db)` → `SELECT … FOR UPDATE` → 없음 404 → `version` 불일치 409 `VERSION_CONFLICT` → 전이 불가 409 `INVALID_TRANSITION` → 갱신(status, version+1, handled_by/at, handle_reason=reason, relocation_qty는 **null이 아니면 갱신, null이면 기존 값 유지**, open_key) → 이력 `STATUS` → 커밋.
 - 409 응답은 공통 오류 형식에 **`current` 필드**를 추가합니다(요구사항 8절 '409와 현재 상태 반환', Q-18): `{"code":"VERSION_CONFLICT","message":"다른 관리자가 먼저 처리했습니다. 최신 상태를 확인하세요.","current":{"status":"IN_REVIEW","version":3,"handled_by_login_id":"mid01","handled_at":"…"},"trace_id":null}`. `AppError`에 선택 인자 `extra: dict`를 추가하고 `ErrorResponse`에 `current: dict|null`을 등록합니다.
+  - (2026-12-06 보완) `current`는 `VERSION_CONFLICT`와 `INVALID_TRANSITION` 응답에 모두 포함합니다. 동시 PUT에서 진 쪽은 `VERSION_CONFLICT` 또는 `CONFLICT`를 받을 수 있으므로, 프런트는 `current`가 없으면 상세를 다시 조회합니다.
 - 프런트는 409 시 입력한 사유를 유지하고 `current`로 화면 상태를 갱신합니다.
 
 **조회 규칙**
@@ -564,6 +566,7 @@
   - `RequestSummary = {id, station_id, station_name, region_name, period_start, period_end, reason, status, requested_at, handled_at|null, handle_reason|null, relocation_qty|null, version}`
   - `RequestDetail = RequestSummary + {net_outflow_count, logs: RequestLog[]}`, `RequestLog = {action, from_status|null, to_status, reason|null, relocation_qty|null, actor_display_name, created_at}`(오래된 순). 사용자 화면에는 처리자의 login_id를 노출하지 않습니다.
   - `AdminRequestSummary = RequestSummary + {requester_login_id, requester_display_name, handled_by_login_id|null}`
+  - (2026-12-06 보완) 사용자 행을 찾지 못하면 `requester_login_id`·`requester_display_name`·`actor_display_name`·`actor_login_id`는 null일 수 있습니다(서비스 구현 기준). 화면은 null을 '-'로 표시합니다.
   - `AdminRequestDetail = AdminRequestSummary + {net_outflow_count, current_metrics: {checkout_count, return_count, net_outflow_count}|null, allowed_next: string[], logs: AdminRequestLog[]}` — `current_metrics`는 요청 기간의 현재 활성 결과 값(없으면 null), `allowed_next`는 7.1 표의 가능한 다음 상태, `AdminRequestLog = RequestLog + {actor_login_id}`.
 - 관리자 조회 범위: `ADMIN_REQUESTS.view`면 전체 요청(요청자 역할 무관).
 
@@ -654,7 +657,7 @@
 
 ### 10.1 backend pytest (`backend/tests/`, TEST_DATABASE_URL)
 
-파일 분할: `test_results_upload.py`(8.3), `test_results_errors_csv.py`(8.7), `test_analytics.py`(8.4·8.5), `test_requests.py`(8.6). xlsx는 10.2 스크립트 함수로 `tmp_path`에 생성합니다.
+파일 분할(2026-12-06 실제 파일명으로 보완): `test_results_upload.py`(8.3·8.7 오류 행 CSV 포함), `test_results_analysis.py`(8.4·8.5), `test_inspection_requests.py`(8.6). xlsx는 10.2 스크립트 함수로 `tmp_path`에 생성합니다.
 
 **업로드·반영 (8.3)**
 1. 정상 6,998행 미리보기 → 201, VALID, 기간 07:00~10:00, row_count 6998, preview_rows 10행, `00102` 앞자리 0 유지, 활성 결과 변화 없음.

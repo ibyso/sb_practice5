@@ -1,12 +1,12 @@
 # 12 · 테이블 정의서
 
-- 작성 2026-12-04 · 제출 문서(D-017). 기준: Alembic 마이그레이션 `backend/alembic/versions/0001`~`0005`, 모델 `backend/app/models/`. 테스트 DB(MariaDB 11.8.2, Alembic head `0005_raw_coord_scale`)의 `information_schema`를 읽어 컬럼 자료형·NULL 여부·인덱스·외래 키를 대조했습니다.
+- 작성 2026-12-04 · 제출 문서(D-017). 기준: Alembic 마이그레이션 `backend/alembic/versions/0001`~`0006`, 모델 `backend/app/models/`. 0001~0005는 테스트 DB(MariaDB 11.8.2, Alembic head `0005_raw_coord_scale`)의 `information_schema`를 읽어 컬럼 자료형·NULL 여부·인덱스·외래 키를 대조했습니다.
 - DBMS: 로컬 MariaDB 11.8. 모든 테이블 `InnoDB`, `utf8mb4` / `utf8mb4_unicode_ci`.
 - 일시 컬럼은 모두 `DATETIME`(초 단위, 소수 없음)이고 **KST** 값입니다(연결마다 `SET time_zone = '+09:00'`).
 - 표기: **필수** `Y` = NOT NULL, `N` = NULL 허용. **키** `PK` 기본 키, `FK→테이블.컬럼` 외래 키, `UQ` 고유 제약, `IX` 일반 인덱스.
-- 대기(D-004) 기능(결과 업로드·점검 요청 등)의 테이블은 아직 없습니다.
+- 2026-12-06 갱신(8.8): SYNCBOX 결과 의존 기능(D-064로 대기 해제)의 테이블 6개(리비전 `0006_results`, 7절)를 추가했습니다. 계약은 `docs/06_results.md` 1절(D-065)이고, 컬럼은 `backend/alembic/versions/0006_results.py`와 모델 `backend/app/models/results.py`로 대조했습니다. 0006 테이블의 `information_schema` 대조는 하지 않았습니다(미확인).
 
-## 1. 테이블 목록 (16개)
+## 1. 테이블 목록 (22개)
 
 | # | 테이블 | 용도 | 리비전 |
 |---|---|---|---|
@@ -25,7 +25,13 @@
 | 13 | `raw_stations` | 원본 대여소 기준 목록(`master.csv`) | 0004, 0005 |
 | 14 | `raw_bike_checkouts` | 원본 대여 이벤트(`events_checkout.csv`) | 0004 |
 | 15 | `raw_bike_returns` | 원본 반납 이벤트(`events_return.csv`) | 0004 |
-| 16 | `alembic_version` | Alembic 적용 리비전(도구 관리) | 자동 |
+| 16 | `result_uploads` | 결과 업로드 이력(미리보기·반영·정리 전 과정) | 0006 |
+| 17 | `result_upload_errors` | 업로드 검증 오류(오류 행 CSV 원본) | 0006 |
+| 18 | `result_active` | 기준 기간별 활성 결과(현재 파일 정보) | 0006 |
+| 19 | `station_hourly` | 활성 결과의 집계 행 | 0006 |
+| 20 | `inspection_requests` | 점검 요청 | 0006 |
+| 21 | `inspection_request_logs` | 점검 요청 처리 이력 | 0006 |
+| 22 | `alembic_version` | Alembic 적용 리비전(도구 관리) | 자동 |
 
 ## 2. 관계 개요
 
@@ -48,9 +54,19 @@ erDiagram
     raw_import_files ||--o{ raw_stations : "import_file_id"
     raw_import_files ||--o{ raw_bike_checkouts : "import_file_id"
     raw_import_files ||--o{ raw_bike_returns : "import_file_id"
+    users ||--o{ result_uploads : "uploaded_by / applied_by"
+    result_uploads ||--o{ result_upload_errors : "upload_id"
+    result_uploads ||--o{ result_active : "upload_id / rows_upload_id"
+    users ||--o{ result_active : "applied_by"
+    result_active ||--o{ station_hourly : "active_id"
+    result_uploads ||--o{ station_hourly : "source_upload_id"
+    users ||--o{ inspection_requests : "requested_by / handled_by"
+    inspection_requests ||--o{ inspection_request_logs : "request_id"
+    users ||--o{ inspection_request_logs : "actor_user_id"
 ```
 
 - `raw_bike_checkouts.station_id`·`raw_bike_returns.station_id`와 `raw_stations.station_id`는 **업무 키 관계이며 FK가 없습니다**(원본에 연결되지 않는 행도 그대로 보존해야 하고, `raw_stations`는 파일마다 `station_id`가 반복되므로 단일 참조 대상이 없음).
+- `station_hourly.station_id`·`inspection_requests.station_id`도 `raw_stations.station_id`와 **업무 키 관계이며 FK가 없습니다**. 결과의 대여소 존재 여부는 업로드 검증(D-026)에서 확인합니다.
 
 ## 3. 인증 (0001)
 
@@ -255,15 +271,148 @@ erDiagram
 
 - `<테이블>`은 `raw_bike_checkouts` 또는 `raw_bike_returns`. `events_update.csv`(정정 파일)는 적재하지 않습니다(D-027).
 
-## 7. 도구 테이블
+## 7. 전처리 결과·점검 요청 (0006)
 
-### 7.1 `alembic_version`
+결과는 웹 업로드(`/api/admin/results`)로만 들어옵니다. 결과 종류·출력 Pin은 `station_hourly` 하나입니다(D-024). 계약은 `docs/06_results.md` 1절입니다.
+
+### 7.1 `result_uploads` — 결과 업로드 이력
 
 | 컬럼 | 자료형 | 필수 | 키 | 설명 |
 |---|---|---|---|---|
-| version_num | VARCHAR(32) | Y | PK | 현재 적용 리비전(현재 `0005_raw_coord_scale`) |
+| id | BIGINT AUTO_INCREMENT | Y | PK | 업로드 ID(API에는 문자열) |
+| result_kind | VARCHAR(30) | Y | IX `ix_result_uploads_period` 1번째 | `station_hourly` |
+| output_pin | VARCHAR(50) | Y | IX `ix_result_uploads_period` 2번째 | `station_hourly` |
+| original_file_name | VARCHAR(255) | Y | | 업로드한 파일명(경로 제거) |
+| stored_path | VARCHAR(500) | N | | `UPLOAD_DIR` 기준 상대 경로 `results/<id>.xlsx`. 저장 전·미보관이면 NULL |
+| file_size | INT | Y | | 바이트 |
+| file_sha256 | CHAR(64) | Y | | 파일 바이트 해시(진단용, 동일 내용 판정에는 쓰지 않음) |
+| content_hash | CHAR(64) | N | | 정규화한 행 내용의 SHA-256. 검증 통과 시에만 |
+| row_count | INT | Y | | 데이터 행 수(완전히 빈 행 제외) |
+| period_start | DATETIME | N | IX `ix_result_uploads_period` 3번째 | 파일에서 확정한 기준 기간 시작. 확정 못 하면 NULL |
+| period_end | DATETIME | N | IX `ix_result_uploads_period` 4번째 | 기준 기간 종료 |
+| exported_at | DATETIME | N | | SYNCBOX 내보내기 시각. 확인 수단이 없어 항상 NULL(Q-13) |
+| status | VARCHAR(20) | Y | IX `ix_result_uploads_status_uploaded_at` 1번째 | `VALID`, `INVALID`, `APPLIED`, `REPLACED`, `STALE`, `EXPIRED`, `FAILED` |
+| error_count | INT | Y | | 전체 오류 건수(저장 상한과 무관한 실제 건수) |
+| warnings | VARCHAR(1000) | N | | 경고 코드 JSON 배열 문자열(예 `["RAW_STATIONS_EMPTY"]`) |
+| reused_rows | TINYINT(1) (BOOLEAN) | N | | 반영 시 동일 내용으로 기존 행 재사용 true, 새로 저장 false, 미반영 NULL |
+| status_message | VARCHAR(200) | N | | 실패·정리 사유(내부 기록) |
+| uploaded_by | BIGINT | Y | FK→users.id (`fk_result_uploads_uploaded_by`) | 업로드한 사람 |
+| uploaded_at | DATETIME | Y | IX `ix_result_uploads_status_uploaded_at` 2번째 | 서버가 파일을 받은 시각 |
+| applied_by | BIGINT | N | FK→users.id (`fk_result_uploads_applied_by`) | 반영한 사람 |
+| applied_at | DATETIME | N | | 반영 시각 |
+| file_deleted_at | DATETIME | N | | 저장 파일 삭제 시각 |
 
-## 8. 마이그레이션 이력
+- 상태 전이: (생성) → `VALID`·`INVALID`. `VALID` → `APPLIED`·`STALE`·`EXPIRED`·`FAILED`·`INVALID`(반영 시 재검증 실패). `APPLIED` → `REPLACED`. `APPLIED`·`VALID` 외 상태의 저장 파일은 삭제합니다.
+- 업로드·오류 기록 행은 정리 작업에서도 지우지 않습니다(내부 기록). 파일 수준 오류(400)는 행을 남기지 않습니다.
+
+### 7.2 `result_upload_errors` — 업로드 검증 오류
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT AUTO_INCREMENT | Y | PK | |
+| upload_id | BIGINT | Y | FK→result_uploads.id (`fk_result_upload_errors_upload`), UQ `uq_result_upload_errors_upload_seq`(upload_id, seq) 앞 컬럼 | |
+| seq | INT | Y | UQ `uq_result_upload_errors_upload_seq` | 업로드 안 순번(1부터, 행 번호 → 열 순서) |
+| row_no | INT | N | | Excel 행 번호(헤더 = 1, 첫 데이터 = 2). 파일 수준 오류는 NULL |
+| column_name | VARCHAR(50) | N | | 열 이름. 열과 무관한 오류는 NULL |
+| code | VARCHAR(40) | Y | | 오류 코드(예 `NUMERIC_ID`, `DUPLICATE_KEY`, `STATION_NOT_FOUND`) |
+| message | VARCHAR(300) | Y | | 사유(한국어). **셀 원문 값은 넣지 않음** |
+
+- 업로드당 10,000건까지 저장합니다. 넘는 건수는 `result_uploads.error_count`에만 반영하고 CSV 마지막 줄에 `TRUNCATED`로 표시합니다(D-025).
+
+### 7.3 `result_active` — 기준 기간별 활성 결과
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT AUTO_INCREMENT | Y | PK | |
+| result_kind | VARCHAR(30) | Y | UQ `uq_result_active_scope`(result_kind, output_pin, period_start, period_end) | |
+| output_pin | VARCHAR(50) | Y | UQ `uq_result_active_scope` | |
+| period_start | DATETIME | Y | UQ `uq_result_active_scope` | 기준 기간 시작(기간 드롭다운의 출처, D-021) |
+| period_end | DATETIME | Y | UQ `uq_result_active_scope` | 기준 기간 종료 |
+| upload_id | BIGINT | Y | FK→result_uploads.id (`fk_result_active_upload`) | 현재 파일(화면의 파일명·업로드 시각 출처) |
+| content_hash | CHAR(64) | Y | | 현재 집계 행의 내용 해시 |
+| row_count | INT | Y | | 현재 집계 행 수 |
+| rows_upload_id | BIGINT | Y | FK→result_uploads.id (`fk_result_active_rows_upload`) | 현재 `station_hourly` 행을 실제로 저장한 업로드(동일 내용 재반영이면 이전 ID 유지) |
+| applied_by | BIGINT | Y | FK→users.id (`fk_result_active_applied_by`) | 마지막 전환 작업자 |
+| applied_at | DATETIME | Y | | 마지막 전환 시각 |
+| version | INT | Y | | 전환마다 +1(진단용) |
+
+- 같은 (결과 종류, Pin, 기준 기간)에는 활성 결과가 **항상 0개 또는 1개**(고유 제약)이고, 서로 다른 기간은 각각 하나씩 공존합니다. 반영은 이 행을 `SELECT … FOR UPDATE`로 잠가 직렬화합니다. 활성 결과 삭제 기능은 없습니다(Q-14).
+
+### 7.4 `station_hourly` — 활성 결과의 집계 행
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT AUTO_INCREMENT | Y | PK | |
+| active_id | BIGINT | Y | FK→result_active.id (`fk_station_hourly_active`), IX `ix_station_hourly_active_id` | 소속 활성 결과 |
+| source_upload_id | BIGINT | Y | FK→result_uploads.id (`fk_station_hourly_source_upload`) | 행을 저장한 업로드 |
+| source_row_no | INT | Y | | 원본 Excel 행 번호 |
+| period_start | DATETIME | Y | UQ `uq_station_hourly_key` 1번째, IX `ix_station_hourly_period_hour`(period_start, hour_start) | 기준 기간 시작 |
+| period_end | DATETIME | Y | UQ `uq_station_hourly_key` 2번째 | 기준 기간 종료 |
+| hour_start | DATETIME | Y | UQ `uq_station_hourly_key` 4번째 | 시간대 시작(정각) |
+| station_id | VARCHAR(20) | Y | UQ `uq_station_hourly_key` 3번째, IX `ix_station_hourly_station_id` | 문자열, 앞자리 0 보존 |
+| station_name | VARCHAR(100) | Y | | 대여소 이름 |
+| region_id | VARCHAR(50) | Y | IX `ix_station_hourly_region_id` | 권역 ID |
+| region_name | VARCHAR(50) | Y | | 권역 이름 |
+| capacity | INT | Y | | 거치 용량(≥ 1) |
+| checkout_count | INT | Y | | 대여 건수(≥ 0) |
+| return_count | INT | Y | | 반납 건수(≥ 0) |
+| net_outflow_count | INT | Y | | 순유출 = checkout_count − return_count |
+
+- 고유 `uq_station_hourly_key`(period_start, period_end, station_id, hour_start)는 요구사항 2절의 결과 행 키입니다. 재반영해도 행이 중복될 수 없습니다.
+- 활성 결과의 행만 있습니다. 내용이 다른 결과로 교체하면 전환 트랜잭션에서 이전 행을 지우고 새 행을 1,000행 단위로 넣습니다. 개발 DB 반영 실적: 6,998행, 대여소 2,643곳.
+
+### 7.5 `inspection_requests` — 점검 요청
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT AUTO_INCREMENT | Y | PK | 요청 ID(API에는 문자열) |
+| station_id | VARCHAR(20) | Y | IX `ix_inspection_requests_station_id`, UQ `uq_inspection_requests_open` 2번째 | 결과 행과 업무 키 관계(FK 없음) |
+| station_name | VARCHAR(100) | Y | | 요청 당시 활성 결과의 이름(표시용 사본) |
+| region_id | VARCHAR(50) | Y | | 요청 당시 사본 |
+| region_name | VARCHAR(50) | Y | | 요청 당시 사본 |
+| period_start | DATETIME | Y | UQ `uq_inspection_requests_open` 3번째 | 요청 당시 선택 기준 기간 시작 |
+| period_end | DATETIME | Y | | period_start + 3시간 |
+| net_outflow_count | INT | Y | | 요청 당시 그 기간 전체(07~10시) 순유출 합(사본) |
+| reason | VARCHAR(500) | Y | | 요청 사유 |
+| status | VARCHAR(20) | Y | IX `ix_inspection_requests_status` | `RECEIVED`(접수), `IN_REVIEW`(검토 중), `DONE`(완료), `ON_HOLD`(보류) |
+| open_key | SMALLINT | N | UQ `uq_inspection_requests_open` 4번째 | 미종결(RECEIVED·IN_REVIEW·ON_HOLD)이면 1, DONE이면 NULL |
+| version | INT | Y | | 1부터, 상태 변경마다 +1(낙관적 잠금) |
+| requested_by | BIGINT | Y | FK→users.id (`fk_inspection_requests_requested_by`), IX `ix_inspection_requests_requested_by`, UQ `uq_inspection_requests_open` 1번째 | 요청자 |
+| requested_at | DATETIME | Y | IX `ix_inspection_requests_requested_at` | 요청 시각 |
+| handled_by | BIGINT | N | FK→users.id (`fk_inspection_requests_handled_by`) | 마지막 처리자 |
+| handled_at | DATETIME | N | | 마지막 처리 시각 |
+| handle_reason | VARCHAR(500) | N | | 마지막 처리 사유 |
+| relocation_qty | INT | N | | 재배치 참고 수량(0~999, Q-9) |
+
+- 고유 `uq_inspection_requests_open`(requested_by, station_id, period_start, open_key): MariaDB 고유 인덱스는 NULL 중복을 허용하므로 **미종결 요청만** 같은 사용자·대여소·기간에 1건으로 제한됩니다(D-041의 DB 안전망). 앱은 먼저 조회해 409 `DUPLICATE_REQUEST`를 돌려주고, 동시 등록의 제약 위반도 409로 바꿉니다.
+- 상태 변경은 이 행을 `SELECT … FOR UPDATE`로 잠그고 `version`을 확인합니다.
+
+### 7.6 `inspection_request_logs` — 점검 요청 처리 이력
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| id | BIGINT AUTO_INCREMENT | Y | PK | |
+| request_id | BIGINT | Y | FK→inspection_requests.id (`fk_inspection_request_logs_request`), IX `ix_inspection_request_logs_request_id` | |
+| action | VARCHAR(20) | Y | | `CREATE`, `STATUS` |
+| from_status | VARCHAR(20) | N | | CREATE는 NULL |
+| to_status | VARCHAR(20) | Y | | |
+| reason | VARCHAR(500) | N | | CREATE는 요청 사유, STATUS는 처리 사유 |
+| relocation_qty | INT | N | | 그 처리에서 입력한 값 |
+| version_after | INT | Y | | 처리 후 version |
+| actor_user_id | BIGINT | Y | FK→users.id (`fk_inspection_request_logs_actor`) | 작업자 |
+| created_at | DATETIME | Y | | 기록 시각 |
+
+- 요청 등록·상태 변경과 같은 트랜잭션에서 1행을 남기며, 수정·삭제하지 않습니다.
+
+## 8. 도구 테이블
+
+### 8.1 `alembic_version`
+
+| 컬럼 | 자료형 | 필수 | 키 | 설명 |
+|---|---|---|---|---|
+| version_num | VARCHAR(32) | Y | PK | 현재 적용 리비전(현재 `0006_results`) |
+
+## 9. 마이그레이션 이력
 
 | 리비전 | 내용 |
 |---|---|
@@ -272,5 +421,6 @@ erDiagram
 | `0003_members` | member_change_logs |
 | `0004_raw_data` | raw_import_files, raw_stations, raw_bike_checkouts, raw_bike_returns |
 | `0005_raw_coord_scale` | raw_stations.latitude → DECIMAL(17,15), longitude → DECIMAL(18,15) (D-060) |
+| `0006_results` | result_uploads, result_upload_errors, result_active, station_hourly, inspection_requests, inspection_request_logs (docs/06_results.md 1절) |
 
 이미 적용한 마이그레이션 파일은 수정하지 않고 새 리비전을 추가합니다.
