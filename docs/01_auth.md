@@ -1,6 +1,7 @@
 # 01 · 인증·세션·CSRF·내 정보
 
-- 작성 2026-12-04 · head_agent. 뒤 절이 앞 절보다 우선. 근거: D-037, D-039, 요구사항 4·7.1·8절.
+- 작성 2026-12-04 · head_agent. 뒤 절이 앞 절보다 우선. 근거: D-037, D-039, D-067, 요구사항 4·7.1·8절.
+- 2026-12-07 갱신: 세션 만료 8시간·refresh 24시간(D-067).
 
 ## 1. DB
 
@@ -47,7 +48,7 @@
 | token_type | VARCHAR(10) NOT NULL | `ACCESS`/`REFRESH` |
 | token_hash | CHAR(64) NOT NULL UNIQUE | 원본 토큰의 SHA-256 hex. **원본은 저장하지 않음** |
 | issued_at | DATETIME NOT NULL | |
-| expires_at | DATETIME NOT NULL | ACCESS = 발급+`ACCESS_TOKEN_MINUTES`(15), REFRESH = 발급+`REFRESH_IDLE_MINUTES`(30) |
+| expires_at | DATETIME NOT NULL | ACCESS = 발급+`ACCESS_TOKEN_MINUTES`(480), REFRESH = 발급+`REFRESH_IDLE_MINUTES`(1440) |
 | used_at | DATETIME NULL | REFRESH가 회전에 사용된 시각 |
 | revoked_at | DATETIME NULL | |
 
@@ -59,7 +60,7 @@
 | `refresh_token` | REFRESH 원본 | `HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=REFRESH_IDLE_MINUTES*60` |
 
 - Domain 생략, `Secure`는 설정 `COOKIE_SECURE`(로컬 false). 토큰은 JSON 본문·localStorage·sessionStorage에 넣지 않습니다.
-- **유휴 만료 동작**: API 호출이 없으면 ACCESS는 15분, REFRESH는 30분 뒤 만료 → 재로그인 필요. 사용자가 동작하면 ACCESS 만료 시 프런트가 refresh로 새 ACCESS+REFRESH를 받아 연장합니다. 절대 상한은 두지 않습니다(D-039).
+- **만료 동작**: ACCESS는 발급 후 8시간(480분, `Max-Age=28800`), REFRESH는 마지막 발급(로그인 또는 refresh) 시점부터 24시간(1440분, `Max-Age=86400`) 뒤 만료됩니다. ACCESS 만료 후 API 호출이 오면 프런트가 refresh로 새 ACCESS(다시 8시간)+REFRESH(다시 24시간)를 받아 연장하고, 마지막 발급 후 24시간 동안 refresh가 없으면 재로그인이 필요합니다. 절대 상한은 두지 않습니다(D-039, 수치 D-067).
 
 ## 3. 보호 API 인증 판정 (`get_current_user`)
 

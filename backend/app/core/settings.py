@@ -21,8 +21,9 @@ class Settings(BaseSettings):
     test_database_url: str = ""
     frontend_origin: str = "http://localhost:5173"
     cookie_secure: bool = False
-    access_token_minutes: int = 15
-    refresh_idle_minutes: int = 30
+    # D-039 세션 만료 수치(2026-12-07 변경): ACCESS 8시간, REFRESH 유휴 24시간(마지막 발급 기준)
+    access_token_minutes: int = 480
+    refresh_idle_minutes: int = 1440
     upload_dir: str = "storage/uploads"
 
     # 최초 최고관리자 시드용 (선택)

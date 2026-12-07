@@ -80,9 +80,12 @@ def test_login_sets_cookies_and_me(client, make_user):
     cookies = r.headers.get_list("set-cookie")
     access = next(c for c in cookies if c.startswith("session_token="))
     refresh = next(c for c in cookies if c.startswith("refresh_token="))
-    assert "HttpOnly" in access and "Path=/api" in access and "SameSite=lax" in access and "Max-Age=900" in access
+    # 만료 수치는 설정값에서 계산한다(기본 ACCESS 480분=28800초, REFRESH 1440분=86400초, .env 값이 있으면 그 값)
+    s = get_settings()
+    assert "HttpOnly" in access and "Path=/api" in access and "SameSite=lax" in access
+    assert f"Max-Age={s.access_token_minutes * 60}" in access
     assert "HttpOnly" in refresh and "Path=/api/auth" in refresh and "SameSite=strict" in refresh
-    assert "Max-Age=1800" in refresh
+    assert f"Max-Age={s.refresh_idle_minutes * 60}" in refresh
     body = r.json()
     assert body["user"]["login_id"] == "user_a"
     assert [m["code"] for m in body["menus"]] == ["DASHBOARD", "STATIONS", "MY_REQUESTS"]

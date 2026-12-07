@@ -2,6 +2,7 @@
 
 - 작성 2026-12-04 · 제출 문서(D-017). 계약 출처: `docs/00_common.md`~`04_raw_data.md`. 실제 OpenAPI(`app.openapi()`, 30개 경로·메서드)와 `backend/app/` 코드로 대조했습니다. 문서와 코드가 다른 곳은 **코드의 실제 동작**을 적었습니다.
 - 2026-12-06 갱신(8.8): SYNCBOX 결과 의존 기능(D-064로 대기 해제)의 API 19개(결과 관리 7·분석 6·점검 요청 6)를 추가했습니다(10~12절). 계약 출처는 `docs/06_results.md`(D-065)이고, 경로·메서드는 `backend/app/api/admin_results.py`·`analytics.py`·`requests.py`와 OpenAPI(**49개 경로·메서드**, 경로 문자열 45개)로 대조했습니다.
+- 2026-12-07 갱신: 세션 만료 8시간·refresh 24시간(D-067).
 - 실행 중인 서버에서 `http://localhost:8000/docs`(Swagger UI), `http://localhost:8000/openapi.json`으로 같은 내용을 볼 수 있습니다.
 
 ## 1. 공통
@@ -28,8 +29,8 @@
 
 | 구분 | 규칙 |
 |---|---|
-| 쿠키 | `session_token`(ACCESS, `HttpOnly; SameSite=Lax; Path=/api; Max-Age=900`), `refresh_token`(REFRESH, `HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=1800`). Domain 생략, `Secure`는 설정 `COOKIE_SECURE`(로컬 false). 토큰은 JSON 본문에 넣지 않음 |
-| 만료 | **요구사항 7.1의 `Max-Age=28800`(8시간 절대 만료)과 다릅니다.** D-039에 따라 ACCESS 15분·REFRESH 유휴 30분(설정 `ACCESS_TOKEN_MINUTES`·`REFRESH_IDLE_MINUTES`)이고, 동작 중에는 refresh로 연장하며 절대 상한은 없습니다. 8시간 절대 만료(D-038)를 대체한 이유는 [10_requirements.md](10_requirements.md) 7절 |
+| 쿠키 | `session_token`(ACCESS, `HttpOnly; SameSite=Lax; Path=/api; Max-Age=28800`), `refresh_token`(REFRESH, `HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=86400`). Domain 생략, `Secure`는 설정 `COOKIE_SECURE`(로컬 false). 토큰은 JSON 본문에 넣지 않음 |
+| 만료 | **요구사항 7.1의 `Max-Age=28800`(8시간 절대 만료)과 다릅니다.** D-039·D-067에 따라 ACCESS 8시간·REFRESH 마지막 발급 후 24시간(설정 `ACCESS_TOKEN_MINUTES`=480·`REFRESH_IDLE_MINUTES`=1440)이고, refresh하면 두 토큰이 다시 8시간·24시간으로 발급돼 연장되며 절대 상한은 없습니다. 8시간 절대 만료(D-038)를 대체한 이유는 [10_requirements.md](10_requirements.md) 7절 |
 | 프런트 호출 | 모든 요청에 `credentials: "include"` |
 | 인증 판정 | 쿠키 없음 → 401 `AUTH_REQUIRED` / 토큰 조회 실패·토큰·세션 폐기 → 401 `AUTH_REQUIRED` / ACCESS 만료 → 401 **`TOKEN_EXPIRED`**(refresh 신호) / 사용자 비활성 → 그 사용자 세션 전체 폐기 후 401 `AUTH_REQUIRED` |
 | CSRF | 로그인 상태의 `POST/PUT/PATCH/DELETE`는 `X-CSRF-Token` 헤더 = 세션의 CSRF 토큰(`secrets.compare_digest`). 없거나 다르면 403 `CSRF_INVALID`, 변경 없음. 인증 판정이 먼저 |

@@ -152,3 +152,4 @@
 | 2026-12-04 | 5~7단계 완료(D-060~D-063), 시드 superadmin(D-064), 8.1 계약 확정(D-065), 8.2~8.7 백엔드 완료(B1 274→B2 288 passed). 컨텍스트 50% 초과로 사용자 지시 인계 |
 | 2026-12-06 | 새 PC 세팅(work/SETUP_NEW_PC.md)·개발 DB 결과 반영, 8.3~8.7 화면(F1~F3) 완료, docs/06 보완, 8.8 제출 문서 갱신. 사용자 지시로 인계 |
 | 2026-12-06 | main push, docs/06 계약 차이 3건 보완, 6.3 제출 전 통합 재검증 375/375(D-066, `tools/qa/` 4개), 문서 상태 표기 정리 |
+| 2026-12-07 | (ROADMAP 밖 사용자 지시) `submission/` 제출 폴더·아키텍처 구성도 갱신(SVG·PNG), 세션 만료 8시간·refresh 24시간(D-067), codex-agent·qa-verifier 운용(D-068·D-069), `tools/copy_submission.py`. 커밋·push |

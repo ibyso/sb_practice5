@@ -2,6 +2,7 @@
 
 - 작성 2026-12-04 · 제출 문서(D-017). 기준: `개발_요구사항.md`, `docs/00_common.md`~`05_frontend.md`, `work/DECISIONS.md`, 실제 코드(`backend/app/`, `frontend/src/App.tsx`).
 - 2026-12-06 갱신(8.8): SYNCBOX 결과 의존 기능을 구현 완료 기준으로 고쳤습니다(D-064 대기 해제, 계약 `docs/06_results.md` D-065).
+- 2026-12-07 갱신: 세션 만료 8시간·refresh 24시간(D-067).
 - 문서와 코드가 다른 곳은 **코드의 실제 동작**을 적었습니다.
 - 상세 계약: API는 [11_api_spec.md](11_api_spec.md), 테이블은 [12_table_spec.md](12_table_spec.md), 구성은 [13_architecture.md](13_architecture.md)를 봅니다.
 
@@ -91,7 +92,7 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 처음에 �
 | 회원 가입 | 아이디·표시 이름·이메일·비밀번호·비밀번호 확인 필수, 휴대전화 선택. 서버에서 형식·중복·확인값을 검증하고 `USER`·`ACTIVE`·`SELF`로 저장. 성공 시 `/login`으로 이동해 '가입이 완료되었습니다' 안내. 실패 시 일반 입력값은 유지하고 비밀번호·확인란만 비움. |
 | 입력 규칙 | 아이디: 앞뒤 공백 제거 → 소문자 → `^[a-z][a-z0-9_]{3,19}$`(D-037). 표시 이름: 앞뒤 공백 제거 후 1~50자. 이메일: 앞뒤 공백 제거 → 소문자 → 형식 검사, 254자 이하. 휴대전화: 공백·하이픈 제거 → 빈값이면 null, 아니면 숫자 10~11자리. 비밀번호: **가공 없이** 12~128자, 조합 강제 없음. 중복은 DB UNIQUE 제약으로도 보장. |
 | 로그인 | 아이디·비밀번호 확인. 사용자 없음·비밀번호 불일치·비활성 계정은 모두 같은 401 `LOGIN_FAILED`(계정 상태 비공개). 성공 시 새 로그인 세션과 두 쿠키 발급, 허용된 첫 화면으로 이동. 다른 브라우저의 기존 세션은 유지. |
-| 세션 유지 | API 호출이 없으면 `session_token` 15분, `refresh_token` 30분 뒤 만료. 동작 중 ACCESS가 만료되면(401 `TOKEN_EXPIRED`) 프런트가 `POST /api/auth/refresh`로 두 토큰을 재발급받고 원 요청을 1회 재시도. 동시 요청은 refresh 하나를 공유(single-flight). 이미 사용된 refresh token이 다시 오면 로그인 묶음 전체 폐기. **절대 만료 상한 없음**(7절 참고). |
+| 세션 유지 | `session_token`은 발급 후 8시간, `refresh_token`은 마지막 발급(로그인 또는 refresh) 후 24시간 뒤 만료(D-067). 동작 중 ACCESS가 만료되면(401 `TOKEN_EXPIRED`) 프런트가 `POST /api/auth/refresh`로 두 토큰을 재발급받고 원 요청을 1회 재시도. 동시 요청은 refresh 하나를 공유(single-flight). 이미 사용된 refresh token이 다시 오면 로그인 묶음 전체 폐기. **절대 만료 상한 없음**(7절 참고). |
 | 로그아웃 | 현재 세션 폐기, 같은 이름·Path로 두 쿠키 삭제, `/login`으로 이동. 이후 보호 API는 401. |
 | CSRF | 로그인 상태의 모든 `POST/PUT/PATCH/DELETE`는 `X-CSRF-Token` 헤더가 세션의 CSRF 토큰과 같아야 함(상수 시간 비교). 없거나 다르면 403 `CSRF_INVALID`이고 변경하지 않음. 토큰은 `GET /api/auth/csrf`로 받아 메모리에 보관. 가입·로그인·refresh는 대신 `Origin` 검사(다르면 403 `ORIGIN_FORBIDDEN`). |
 | 내 정보 | 본인 정보만 조회·수정(경로에 회원 ID를 받지 않음). 수정 가능: 표시 이름·이메일·휴대전화(삭제 가능). 읽기 전용: 아이디·역할·상태·가입일·등록 경로. 허용 외 필드는 400. 저장 후 서버 응답으로 갱신, 취소 시 이전 값 복원. |
@@ -191,15 +192,15 @@ SYNCBOX 결과 데이터(`station_hourly`)에 의존하는 기능은 처음에 �
 
 ## 7. 인증 방식 결정 — 요구사항 7.1과 다른 점
 
-| 항목 | 요구사항 7.1 | 구현 (D-039) |
+| 항목 | 요구사항 7.1 | 구현 (D-039, 수치 D-067) |
 |---|---|---|
 | 쿠키 | `session_token` 하나 | `session_token`(ACCESS) + `refresh_token`(REFRESH) 두 개 |
-| 만료 | `Max-Age=28800`(로그인 후 **8시간 절대 만료**) | `session_token` `Max-Age=900`(15분), `refresh_token` `Max-Age=1800`(**유휴 30분**). 수치는 설정 `ACCESS_TOKEN_MINUTES`·`REFRESH_IDLE_MINUTES` |
+| 만료 | `Max-Age=28800`(로그인 후 **8시간 절대 만료**) | `session_token` `Max-Age=28800`(8시간), `refresh_token` `Max-Age=86400`(마지막 발급 후 24시간). 8시간이라는 수치는 같지만 **절대 만료가 아니라** refresh하면 두 토큰이 다시 8시간·24시간으로 발급돼 연장됩니다. 수치는 설정 `ACCESS_TOKEN_MINUTES`(480)·`REFRESH_IDLE_MINUTES`(1440) |
 | 연장 | 없음 | 동작 중에는 `POST /api/auth/refresh`로 두 토큰을 회전 재발급해 연장. 절대 상한 없음 |
 | 속성 | `HttpOnly; SameSite=Lax; Path=/api` | `session_token`: `HttpOnly; SameSite=Lax; Path=/api`, `refresh_token`: `HttpOnly; SameSite=Strict; Path=/api/auth`. 둘 다 Domain 생략, `Secure`는 `COOKIE_SECURE`(로컬 false) |
 | 재사용 감지 | 없음 | 이미 사용된 refresh token이 오면 로그인 묶음 전체 폐기(`REUSE_DETECTED`) |
 
-**이유**: 처음에는 검토안대로 '로그인 후 8시간 절대 만료'(D-038)를 채택했으나, 사용자 지시(2026-12-04)로 **유휴 만료 + refresh token 연장**(D-039)으로 대체했습니다. 자리를 비운 화면이 8시간 동안 열린 세션으로 남지 않도록 API 호출이 없으면 30분 뒤 재로그인을 요구하고, 짧은 수명(15분)의 ACCESS 토큰으로 탈취 시 노출 시간을 줄이며, 실제로 사용하는 동안은 회전형 refresh로 끊김 없이 연장합니다. 요구사항의 나머지 조건(서버 세션·토큰 해시 저장, HttpOnly, JSON·Web Storage에 토큰 미저장, 로그아웃·비활성화 시 세션 폐기, CSRF 토큰)은 그대로 지킵니다.
+**이유**: 처음에는 검토안대로 '로그인 후 8시간 절대 만료'(D-038)를 채택했으나, 사용자 지시(2026-12-04)로 **유휴 만료 + refresh token 연장**(D-039)으로 대체했습니다. 사용하는 동안은 회전형 refresh로 끊김 없이 연장하고, 이미 사용된 refresh token이 다시 오면 로그인 묶음 전체를 폐기합니다. 수치는 처음 ACCESS 15분·REFRESH 유휴 30분이었으나, 사용자 지시(2026-12-07)로 ACCESS 8시간·REFRESH 마지막 발급 후 24시간으로 바꿨습니다(D-067). 마지막 발급 후 24시간 동안 refresh가 없으면 재로그인을 요구합니다. 요구사항의 나머지 조건(서버 세션·토큰 해시 저장, HttpOnly, JSON·Web Storage에 토큰 미저장, 로그아웃·비활성화 시 세션 폐기, CSRF 토큰)은 그대로 지킵니다.
 
 ## 8. 공통 데이터 규칙
 

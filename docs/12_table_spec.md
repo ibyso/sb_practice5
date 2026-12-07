@@ -1,6 +1,7 @@
 # 12 · 테이블 정의서
 
 - 작성 2026-12-04 · 제출 문서(D-017). 기준: Alembic 마이그레이션 `backend/alembic/versions/0001`~`0006`, 모델 `backend/app/models/`. 0001~0005는 테스트 DB(MariaDB 11.8.2, Alembic head `0005_raw_coord_scale`)의 `information_schema`를 읽어 컬럼 자료형·NULL 여부·인덱스·외래 키를 대조했습니다.
+- 2026-12-07 갱신: 세션 만료 8시간·refresh 24시간(D-067).
 - DBMS: 로컬 MariaDB 11.8. 모든 테이블 `InnoDB`, `utf8mb4` / `utf8mb4_unicode_ci`.
 - 일시 컬럼은 모두 `DATETIME`(초 단위, 소수 없음)이고 **KST** 값입니다(연결마다 `SET time_zone = '+09:00'`).
 - 표기: **필수** `Y` = NOT NULL, `N` = NULL 허용. **키** `PK` 기본 키, `FK→테이블.컬럼` 외래 키, `UQ` 고유 제약, `IX` 일반 인덱스.
@@ -120,7 +121,7 @@ erDiagram
 | token_type | VARCHAR(10) | Y | | `ACCESS` / `REFRESH` |
 | token_hash | CHAR(64) | Y | UQ `uq_auth_tokens_token_hash` | 원본 토큰의 SHA-256 hex. **원본은 저장하지 않음** |
 | issued_at | DATETIME | Y | | 발급 시각 |
-| expires_at | DATETIME | Y | | ACCESS = 발급 + 15분, REFRESH = 발급 + 30분(설정값, D-039) |
+| expires_at | DATETIME | Y | | ACCESS = 발급 + 8시간(480분), REFRESH = 발급 + 24시간(1440분)(설정값, D-039·D-067) |
 | used_at | DATETIME | N | | REFRESH가 회전에 사용된 시각(재사용 감지에 사용) |
 | revoked_at | DATETIME | N | | 폐기 시각 |
 

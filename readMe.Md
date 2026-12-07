@@ -34,7 +34,7 @@
 | 대여소 목록·상세 | 기간·시간대·권역 필터, 재배치 점검 후보(순유출 합 ≥ +10)만 보기, 정렬·페이지, 상세의 시간대별 값·후보 사유 | 구현 |
 | 점검 요청·조치 요청 관리 | 대여소 상세에서 점검 요청 등록, 내 점검 요청 조회, 관리자 요청 목록·상세·상태 변경(409 충돌 시 현재 상태 반환) | 구현 |
 
-SYNCBOX 결과 데이터에 의존하는 기능은 D-064로 대기를 해제하고 `docs/06_results.md`(D-065) 계약대로 구현했습니다. 백엔드는 pytest로 확인했고, 화면은 `npm run build`·`npm run lint` 통과까지 확인했습니다. 화면의 브라우저 동작 확인은 아직 하지 않았습니다(미확인).
+SYNCBOX 결과 데이터에 의존하는 기능은 D-064로 대기를 해제하고 `docs/06_results.md`(D-065) 계약대로 구현했습니다. 백엔드는 pytest로 확인했고, 화면은 `npm run build`·`npm run lint` 통과를 확인했습니다. 2026-12-06 통합 qa(ROADMAP 6.3, D-066)에서 화면 기능 검사 E 73건을 포함한 375건이 모두 통과했습니다(근거 `work/HANDOFF.md` 4절). 실서버에서 하지 않은 일부 항목(REFRESH 24시간 만료 실제 경과, 동시 반영 409 등)은 HANDOFF 4절에 미확인으로 남아 있습니다.
 
 ### 폴더 구성
 
@@ -85,8 +85,8 @@ FLUSH PRIVILEGES;
 | `TEST_DATABASE_URL` | 테스트 시 | pytest·`--use-test-db` 적재용 테스트 DB(`bike_reloc_test`) 연결 문자열. 비어 있으면 DB 테스트는 건너뜀 | 없음 |
 | `FRONTEND_ORIGIN` | 선택 | CORS 허용 Origin이자 signup·login·refresh의 Origin 검사 기준 | `http://localhost:5173` |
 | `COOKIE_SECURE` | 선택 | 인증 쿠키의 `Secure` 속성. 로컬 HTTP에서는 `false` | `false` |
-| `ACCESS_TOKEN_MINUTES` | 선택 | `session_token`(ACCESS) 수명(분) | `15` |
-| `REFRESH_IDLE_MINUTES` | 선택 | `refresh_token` 유휴 만료(분) | `30` |
+| `ACCESS_TOKEN_MINUTES` | 선택 | `session_token`(ACCESS) 수명(분) | `480` |
+| `REFRESH_IDLE_MINUTES` | 선택 | `refresh_token` 만료(분, 마지막 발급 시점부터) | `1440` |
 | `UPLOAD_DIR` | 선택 | 결과 업로드 파일 저장 폴더. 상대 경로면 `backend/` 기준이며 파일은 `<UPLOAD_DIR>/results/<업로드 ID>.xlsx`로 저장 | `storage/uploads` |
 | `SEED_ADMIN_LOGIN_ID` | 선택 | 최초 최고관리자 아이디. 없으면 콘솔에서 입력 | 없음 |
 | `SEED_ADMIN_PASSWORD` | 선택 | 최초 최고관리자 비밀번호. 없으면 콘솔에서 숨김 입력 | 없음 |
@@ -288,16 +288,16 @@ Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으
 
 ## 9. 쿠키 로그인과 CORS
 
-### 인증 쿠키 (`docs/01_auth.md` 2절, D-039)
+### 인증 쿠키 (`docs/01_auth.md` 2절, D-039·D-067)
 
 | 쿠키 | 수명 | 속성 |
 |---|---|---|
-| `session_token` | 15분 (`ACCESS_TOKEN_MINUTES`) | `HttpOnly; SameSite=Lax; Path=/api; Max-Age=ACCESS_TOKEN_MINUTES*60` |
-| `refresh_token` | 유휴 30분 (`REFRESH_IDLE_MINUTES`), 사용할 때마다 회전 | `HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=REFRESH_IDLE_MINUTES*60` |
+| `session_token` | 8시간 (`ACCESS_TOKEN_MINUTES`=480) | `HttpOnly; SameSite=Lax; Path=/api; Max-Age=ACCESS_TOKEN_MINUTES*60` |
+| `refresh_token` | 마지막 발급 후 24시간 (`REFRESH_IDLE_MINUTES`=1440), 사용할 때마다 회전 | `HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=REFRESH_IDLE_MINUTES*60` |
 
 - Domain은 생략하고, `Secure`는 `COOKIE_SECURE`로 정합니다(로컬은 `false`). 토큰은 JSON 본문·localStorage·sessionStorage에 넣지 않습니다.
-- 보호 API가 401 `TOKEN_EXPIRED`를 돌려주면 프런트가 `POST /api/auth/refresh`로 두 토큰을 새로 받고 원 요청을 1회 재시도합니다(동시 요청은 refresh 1회를 공유). API 호출이 30분 동안 없으면 재로그인이 필요합니다. 이미 사용한 refresh token이 다시 쓰이면 그 로그인 묶음 전체를 폐기합니다.
-- **요구사항 7.1과 다른 점**: 요구사항은 세션 쿠키를 `Max-Age=28800`(로그인 후 8시간 절대 만료)으로 정합니다. 이 프로젝트는 처음 8시간 절대 만료(D-038)로 설계했다가, 사용자 지시(2026-12-04)에 따라 **짧은 ACCESS + 회전형 REFRESH의 유휴 만료 방식(D-039)으로 대체**했습니다. 쓰지 않는 세션은 30분 만에 끝나고, 쓰는 동안에는 연장되며 절대 상한은 두지 않습니다.
+- 보호 API가 401 `TOKEN_EXPIRED`를 돌려주면 프런트가 `POST /api/auth/refresh`로 두 토큰을 새로 받고 원 요청을 1회 재시도합니다(동시 요청은 refresh 1회를 공유). refresh하면 두 토큰이 다시 8시간·24시간으로 발급되고, 마지막 발급 후 24시간 동안 refresh가 없으면 재로그인이 필요합니다. 이미 사용한 refresh token이 다시 쓰이면 그 로그인 묶음 전체를 폐기합니다.
+- **요구사항 7.1과 다른 점**: 요구사항은 세션 쿠키를 `Max-Age=28800`(로그인 후 8시간 절대 만료)으로 정합니다. 이 프로젝트는 처음 8시간 절대 만료(D-038)로 설계했다가, 사용자 지시(2026-12-04)에 따라 **ACCESS + 회전형 REFRESH의 연장 방식(D-039)으로 대체**했습니다. 수치는 사용자 지시(2026-12-07)로 ACCESS 8시간·REFRESH 마지막 발급 후 24시간입니다(D-067). ACCESS의 8시간은 요구사항과 같지만 절대 만료가 아니라 refresh로 연장되고, 절대 상한은 두지 않습니다.
 
 ### CSRF
 
@@ -339,3 +339,17 @@ Vite 프록시는 쓰지 않습니다. 브라우저가 http://localhost:8000 으
 | 아키텍처 구성도 | [docs/13_architecture.md](docs/13_architecture.md) |
 
 기능별 설계 계약은 `docs/00_common.md`~`docs/06_results.md`에 있습니다.
+
+### 12.1 제출 폴더 `submission/`
+
+제출용 문서는 `submission/` 폴더에 모읍니다.
+
+| 폴더 | 파일 | 원본 |
+|---|---|---|
+| `submission/01_readMe/` | `readMe.Md` | 루트 `readMe.Md` |
+| `submission/02_요구사항_정의서/` | `요구사항_정의서.md` | `docs/10_requirements.md` |
+| `submission/03_API_명세서/` | `API_명세서.md` | `docs/11_api_spec.md` |
+| `submission/04_테이블_정의서/` | `테이블_정의서.md` | `docs/12_table_spec.md` |
+| `submission/05_아키텍처_구성도/` | `아키텍처_구성도.md`, `아키텍처_구성도.svg`, `아키텍처_구성도.png` | `docs/13_architecture.md` (SVG·PNG는 이 폴더가 원본) |
+
+`submission/`의 `.md` 파일은 `docs/`와 루트 원본의 **복사본**입니다. 내용을 고칠 때는 원본을 먼저 고친 뒤 `submission/`에 다시 복사합니다. 복사본만 고치지 않습니다. 다시 복사는 `cd backend && uv run python ../tools/copy_submission.py`로 합니다(문서 간 상대 링크를 새 위치 기준으로 고침).

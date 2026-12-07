@@ -2,6 +2,10 @@
 
 - 작성 2026-12-04 · 제출 문서(D-017). 기준: `docs/00_common.md`, `docs/01_auth.md`, `docs/04_raw_data.md`, `work/DECISIONS.md`, 실제 코드(`backend/app/main.py`, `backend/app/core/`, `frontend/src/api/client.ts`, `tools/load_raw.py`).
 - 2026-12-06 갱신(8.8): SYNCBOX 결과 의존 기능(D-064로 대기 해제, 계약 `docs/06_results.md` D-065)을 구현 상태로 고쳤습니다. 추가 기준: `backend/app/api/admin_results.py`·`analytics.py`·`requests.py`, `backend/app/services/results.py`, `backend/app/cli.py`, `tools/make_test_xlsx.py`.
+- 2026-12-07 갱신: SYNCBOX를 웹앱과 별개로 운영되는 독립 시스템으로 두고, 시스템 간 직접 연결 없이 관리자가 내보낸 결과 파일을 전처리 결과 관리 화면에서 업로드해 웹앱으로 전달하는 흐름으로 1·3절 구성도와 3.2절을 고쳤습니다. 이미지판(SVG·PNG)을 추가하고, 통합 qa(ROADMAP 6.3) 결과를 반영했습니다. 추가 기준: `frontend/src/pages/admin/ResultsPage.tsx`, `frontend/src/api/endpoints.ts`, `work/HANDOFF.md` 4절.
+- 2026-12-07 갱신: 세션 만료 8시간·refresh 24시간(D-067).
+
+이미지판: `submission/05_아키텍처_구성도/아키텍처_구성도.png` (원본 SVG `submission/05_아키텍처_구성도/아키텍처_구성도.svg`)
 
 ## 1. 실행 구성
 
@@ -23,13 +27,19 @@ flowchart LR
         ENV[/"루트 .env<br/>DATABASE_URL 등 (키 이름만 문서화)"/]
     end
 
+    SB["SYNCBOX (별도 운영)<br/>웹앱과 직접 연결 없음"]
+
+    SB -. "관리자가 station_hourly.csv 내보내기<br/>→ make_test_xlsx.py로 .xlsx 변환<br/>→ 브라우저에서 파일 선택" .-> B
     B -- "화면 요청 (HTML·JS)" --> FE
     R -- "fetch credentials:include<br/>쿠키 session_token / refresh_token<br/>헤더 X-CSRF-Token" --> M
+    R -- "결과 업로드 multipart<br/>POST /api/admin/results/uploads" --> M
     M --> D --> A --> S
     S -- "SQL (연결마다 SET time_zone='+09:00')" --> DB
     S -- "결과 xlsx 저장·삭제" --> FS
     ENV -. "settings.py가 읽음" .-> BE
 ```
+
+- SYNCBOX는 로컬 PC 웹앱 구성 밖의 독립 시스템입니다. 웹앱은 SYNCBOX에 접속하지 않으며, 결과는 관리자가 파일로 옮겨 **전처리 결과 관리** 화면에서 업로드할 때만 들어옵니다(3.2절).
 
 | 구성 요소 | 주소·기술 | 역할 |
 |---|---|---|
@@ -57,24 +67,26 @@ sequenceDiagram
 
     U->>F: POST /api/auth/login {login_id, password} (Origin 검사)
     F->>DB: users 조회 · Argon2id 검증 · auth_sessions/auth_tokens 저장(해시만)
-    F-->>U: 200 MeResponse + Set-Cookie session_token(15분, Path=/api) · refresh_token(30분, Path=/api/auth)
+    F-->>U: 200 MeResponse + Set-Cookie session_token(8시간, Path=/api) · refresh_token(24시간, Path=/api/auth)
     U->>F: GET /api/auth/csrf (쿠키 자동 전송)
     F-->>U: {csrf_token} (Cache-Control: no-store) → 메모리 보관
     U->>F: PATCH /api/... + X-CSRF-Token
     F->>F: 인증(401) → CSRF(403) → 메뉴(403) → 기능(403) → 검증(400) → 범위(403)
     F->>DB: 업무 처리 + 변경 기록(같은 트랜잭션)
     F-->>U: 200 / 오류 {code, message, field, errors, trace_id}
-    Note over U,F: 15분 뒤 ACCESS 만료
+    Note over U,F: 8시간 뒤 ACCESS 만료
     U->>F: GET /api/... → 401 TOKEN_EXPIRED
     U->>F: POST /api/auth/refresh (refresh_token 쿠키)
     F->>DB: REFRESH used_at 기록 · 기존 ACCESS 폐기 · 새 토큰 발급
     F-->>U: 200 + 두 쿠키 재발급 → 원 요청 1회 재시도
 ```
 
-- 세션은 요구사항 7.1의 `Max-Age=28800`(8시간 절대 만료)이 아니라 **D-039의 유휴 만료**입니다: `session_token` 15분, 회전형 `refresh_token` 유휴 30분. 30분 동안 API 호출이 없으면 다시 로그인해야 하고, 이미 사용된 refresh token이 다시 오면 로그인 묶음 전체를 폐기합니다. 이유는 [10_requirements.md](10_requirements.md) 7절에 있습니다.
+- 세션은 요구사항 7.1의 `Max-Age=28800`(8시간 절대 만료)이 아니라 **D-039의 refresh 연장 방식**입니다(수치 D-067): `session_token` 8시간, 회전형 `refresh_token` 마지막 발급 후 24시간. refresh하면 두 토큰이 다시 8시간·24시간으로 발급되고, 마지막 발급 후 24시간 동안 refresh가 없으면 다시 로그인해야 하며, 이미 사용된 refresh token이 다시 오면 로그인 묶음 전체를 폐기합니다. 이유는 [10_requirements.md](10_requirements.md) 7절에 있습니다.
 - 권한은 매 요청 DB에서 조회하므로(캐시 없음) 권한 변경은 다음 요청부터 적용됩니다.
 
-## 3. 데이터 흐름 (SYNCBOX → 웹앱)
+## 3. 데이터 흐름 (SYNCBOX → 파일 전달 → 웹앱)
+
+SYNCBOX는 웹앱과 별개로 운영됩니다. 두 시스템 사이에는 API·DB 연결이 없고, 관리자가 SYNCBOX 출력 Pin에서 결과 파일을 내보내 변환한 뒤 브라우저의 **전처리 결과 관리** 화면에서 업로드하는 사람 중심의 파일 전달로 데이터가 넘어옵니다. 화살표 라벨의 번호는 3.2절 단계 번호와 같습니다.
 
 ```mermaid
 flowchart LR
@@ -85,33 +97,45 @@ flowchart LR
         U1["events_update.csv<br/>정정 이벤트"]
     end
 
-    subgraph SB["SYNCBOX (외부 시스템, 웹앱 범위 밖 D-001)"]
+    subgraph SB["SYNCBOX (별도 운영 · 웹앱 범위 밖 D-001)"]
         LIB["LIBRARY 등록"] --> PRJ["PROJECT 정제·집계<br/>출력 Pin station_hourly"] --> REP["REPORT"]
     end
 
-    subgraph WEB["웹앱"]
-        LOAD["tools/load_raw.py<br/>(1회성 적재 스크립트)"]
-        RAW[("raw_import_files<br/>raw_stations<br/>raw_bike_checkouts<br/>raw_bike_returns")]
-        RAWAPI["GET /api/admin/raw/*<br/>별도 데이터 관리 화면"]
-        XLSX["tools/make_test_xlsx.py<br/>CSV → .xlsx 변환 (result 시트, D-014)"]
-        UP["결과 업로드·미리보기·반영<br/>전처리 결과 관리 /admin/results<br/>/api/admin/results/*"]
-        ERR[("result_uploads<br/>result_upload_errors")]
-        CSV["오류 행 CSV 다운로드<br/>(D-025)"]
-        RES[("result_active<br/>station_hourly")]
-        DASH["대시보드·대여소 목록·상세<br/>/api/dashboard · /api/stations"]
-        REQ["점검 요청·조치 요청 관리<br/>/api/stations/.../requests · /api/admin/requests"]
-        REQDB[("inspection_requests<br/>inspection_request_logs")]
+    subgraph ADM["관리자 PC (사람이 파일을 옮김)"]
+        OUT["station_hourly.csv<br/>(출력 Pin 내보내기)"]
+        XLSX["tools/make_test_xlsx.py<br/>CSV → .xlsx (result 시트, D-014)"]
     end
 
-    M1 & C1 & R1 --> LOAD --> RAW --> RAWAPI
+    subgraph WEB["웹앱 (로컬 PC)"]
+        BR["브라우저 · 관리자<br/>ADMIN_RESULTS.apply"]
+        FE["프런트엔드 :5173<br/>전처리 결과 관리 /admin/results<br/>파일 선택 → 미리보기 → 반영"]
+        API["FastAPI :8000<br/>/api/admin/results/*<br/>파일 검사·행 검증·반영"]
+        FS[("업로드 저장소<br/>UPLOAD_DIR/results/업로드ID.xlsx")]
+        ERR[("result_uploads<br/>result_upload_errors")]
+        CSV["오류 행 CSV<br/>GET …/uploads/{upload_id}/errors.csv<br/>(ADMIN_RESULTS.download, D-025)"]
+        RES[("result_active<br/>station_hourly")]
+        DASH["대시보드·대여소 목록·상세<br/>/api/dashboard · /api/stations"]
+        REQDB[("inspection_requests<br/>inspection_request_logs")]
+        LOAD["tools/load_raw.py<br/>(1회성 적재 스크립트)"]
+        RAW[("raw_import_files · raw_stations<br/>raw_bike_checkouts · raw_bike_returns")]
+        RAWAPI["별도 데이터 관리 /admin/raw<br/>GET /api/admin/raw/*"]
+    end
+
     M1 & C1 & R1 & U1 --> LIB
-    PRJ -- "station_hourly.csv<br/>(제출용 결과 CSV)" --> XLSX
-    XLSX -- "station_hourly.xlsx" --> UP
-    UP -. "station_id 존재 검사(D-026)" .-> RAW
-    UP --> ERR --> CSV
-    UP -- "반영(활성 결과 전환)" --> RES --> DASH
-    DASH --> REQ --> REQDB
-    RES -. "요청 당시 값 사본·현재 값" .-> REQ
+    PRJ -- "① 내보내기 station_hourly.csv" --> OUT
+    OUT -- "② 변환" --> XLSX
+    XLSX -- "③ station_hourly.xlsx 파일 선택" --> BR
+    BR --> FE
+    FE -- "④ POST /api/admin/results/uploads<br/>multipart · 쿠키 + X-CSRF-Token" --> API
+    API -- "⑤ 파일 저장" --> FS
+    API -- "⑤ 업로드·오류 기록" --> ERR
+    API -. "⑤ station_id 대조 (D-026)" .-> RAW
+    ERR -- "⑥ 오류 행 내려받기" --> CSV
+    FE -- "⑦ POST …/uploads/{upload_id}/apply" --> API
+    API -- "⑦ 재검증 후 한 트랜잭션 전환·교체" --> RES
+    RES -- "⑧ 활성 결과 조회" --> DASH
+    DASH -- "⑨ 점검 요청" --> REQDB
+    M1 & C1 & R1 -- "별도 흐름: 원본 적재" --> LOAD --> RAW --> RAWAPI
 ```
 
 ### 3.1 구현된 흐름 — 원본 CSV → 로컬 DB
@@ -123,18 +147,21 @@ flowchart LR
 4. 관리자는 **별도 데이터 관리**(`/admin/raw`, 권한 `ADMIN_RAW.view`)에서 파일 탭별로 기간·헤더 조건을 걸어 조회합니다.
 5. `events_update.csv`(정정 파일)는 웹앱에 적재하지 않고 SYNCBOX PROJECT에서 원본과 합쳐 `event_id`별 최신 `updated_at`을 남기는 데 씁니다(D-027).
 
-### 3.2 구현된 흐름 — SYNCBOX 결과 → 웹앱 (D-064)
+### 3.2 구현된 흐름 — SYNCBOX 결과 파일 → 전처리 결과 관리 업로드 → 웹앱 (D-064)
 
-처음에는 대기(D-004)였으나 D-064로 대기를 해제하고 `docs/06_results.md`(D-065)대로 구현했습니다.
+처음에는 대기(D-004)였으나 D-064로 대기를 해제하고 `docs/06_results.md`(D-065)대로 구현했습니다. SYNCBOX와 웹앱은 직접 연결되지 않으며, 1~3단계는 웹앱 밖 또는 브라우저 앞에서 사람이 하는 일입니다.
 
-1. SYNCBOX(외부 시스템)는 같은 원본 CSV를 LIBRARY에 등록하고, PROJECT에서 정제·집계해 출력 Pin `station_hourly`를 만든 뒤 REPORT를 구성합니다. 이 작업은 웹앱 범위 밖입니다(D-001).
-2. PROJECT 출력 Pin에서 내보낸 결과는 제출물로 `station_hourly.csv`이고, 웹앱의 **전처리 결과 관리**(`/admin/results`)는 이 결과를 `.xlsx`(`result` 시트)로 받아 업로드합니다(요구사항 7.3, D-001). CSV는 `tools/make_test_xlsx.py`로 변환합니다(`cd backend && uv run python ../tools/make_test_xlsx.py --src ../datas/station_hourly.csv --out storage/station_hourly.xlsx`).
-3. **미리보기** `POST /api/admin/results/uploads`(`ADMIN_RESULTS.apply`): 파일 수준 검사(유형·10 MiB·`result` 시트·헤더·50,000행) → 업로드 ID 발급과 파일 저장(`<UPLOAD_DIR>/results/<id>.xlsx`) → 전체 행 검증(값을 고치지 않음). 결과의 `station_id`가 `raw_stations`에 없으면 오류, 원본 미적재면 검사 생략+경고(D-026). 오류는 `result_upload_errors`에 업로드 ID별로 저장하고 오류 행 CSV로 내려받습니다(`ADMIN_RESULTS.download`, D-025). 이 단계에서 활성 결과는 바뀌지 않습니다.
-4. **반영** `POST /api/admin/results/uploads/{id}/apply`: 저장 파일 재검증 → 같은 기준 기간의 `result_active` 행을 잠그고 한 트랜잭션에서 전환합니다. 동일 내용(내용 해시+행 수)이면 집계 행을 재사용하고 파일 정보만 바꾸며(`ALREADY_APPLIED`, D-024), 내용이 다르면 그 기간의 `station_hourly` 행을 새 행으로 교체합니다. 더 최근 업로드가 이미 반영돼 있으면 409 `UPLOAD_STALE`, 저장 실패면 롤백해 직전 결과를 유지합니다.
-5. **정리**: 미리보기 후 24시간 지난 미반영 업로드는 `EXPIRED`로 바꾸고 파일을 지웁니다. 미리보기 요청마다 자동 실행되고, `cd backend && uv run python -m app.cli cleanup-uploads`로 직접 실행할 수도 있습니다(D-024).
-6. 활성 결과는 대시보드·대여소 목록·상세(`/api/dashboard`, `/api/dashboard/compare`, `/api/stations`, 기간·권역 선택지 `/api/results/*`; KPI 2개·차트 2개, 점검 후보 순유출 ≥ +10)에 쓰입니다(D-020~D-023).
-7. 사용자는 대여소 상세에서 점검 요청을 등록하고(`POST /api/stations/{station_id}/requests`), 관리자는 조치 요청 관리에서 상태를 바꿉니다(`PUT /api/admin/requests/{id}/status`, `version` 낙관적 잠금, 409 시 `current` 반환). 요청과 처리 이력은 `inspection_requests`·`inspection_request_logs`에 저장합니다(D-040~D-042).
-8. 개발 DB 반영 실적: `station_hourly` 6,998행, 대여소 2,643곳. 백엔드는 pytest로 확인했고, 화면 7개(`/admin/results`, `/dashboard`, `/stations`, `/stations/:stationId`, `/my/requests`, `/admin/requests`, `/admin/requests/:id`)는 build·lint 통과까지 확인했습니다. 브라우저 동작 확인은 아직 하지 않았습니다(미확인).
+1. **SYNCBOX(별도 운영) 내보내기**: SYNCBOX는 같은 원본 CSV를 LIBRARY에 등록하고, PROJECT에서 정제·집계해 출력 Pin `station_hourly`를 만든 뒤 REPORT를 구성합니다. 이 작업은 웹앱 범위 밖입니다(D-001). 관리자는 출력 Pin에서 결과를 `station_hourly.csv`로 내보냅니다(제출용 결과 CSV).
+2. **변환(관리자 PC)**: 전처리 결과 관리는 `.xlsx`(`result` 시트)만 받으므로(요구사항 7.3, D-014) CSV를 `tools/make_test_xlsx.py`로 변환합니다(`cd backend && uv run python ../tools/make_test_xlsx.py --src ../datas/station_hourly.csv --out storage/station_hourly.xlsx`).
+3. **파일 선택(브라우저)**: `ADMIN_RESULTS.apply` 권한이 있는 관리자가 **전처리 결과 관리**(`/admin/results`)에서 결과 종류·출력 Pin(`station_hourly`)을 고르고 `.xlsx` 파일을 선택합니다.
+4. **업로드·미리보기** `POST /api/admin/results/uploads`: 프런트엔드가 multipart(`result_kind`, `output_pin`, `file`)로 보내고 쿠키 인증과 `X-CSRF-Token`을 붙입니다. 미리보기는 브라우저에서 파일을 읽지 않고, 서버가 검증한 결과(`UploadPreview`, 201)를 받아 표시합니다.
+5. **검사·저장(FastAPI)**: 파일 수준 검사(유형·10 MiB·`result` 시트·헤더·50,000행) → 업로드 ID 발급과 파일 저장(`<UPLOAD_DIR>/results/<업로드 ID>.xlsx`, 원래 파일명은 DB에만) → 전체 행 검증(값을 고치지 않음). 결과의 `station_id`가 `raw_stations`에 없으면 오류, 원본 미적재면 검사 생략+경고(D-026). 업로드 정보는 `result_uploads`, 오류는 `result_upload_errors`에 업로드 ID별로 저장합니다. 이 단계에서 활성 결과는 바뀌지 않습니다.
+6. **오류 행 CSV** `GET /api/admin/results/uploads/{upload_id}/errors.csv`(`ADMIN_RESULTS.download`, UTF-8 BOM, 파일명 `station_hourly_errors_<업로드 ID>.csv`, D-025).
+7. **반영** `POST /api/admin/results/uploads/{upload_id}/apply`: 저장 파일 재검증 → 같은 기준 기간의 `result_active` 행을 잠그고 한 트랜잭션에서 전환합니다. 동일 내용(내용 해시+행 수)이면 집계 행을 재사용하고 파일 정보만 바꾸며(`ALREADY_APPLIED`, D-024), 내용이 다르면 그 기간의 `station_hourly` 행을 새 행으로 교체합니다. 더 최근 업로드가 이미 반영돼 있으면 409 `UPLOAD_STALE`, 저장 실패면 롤백해 직전 결과를 유지합니다.
+8. **활용**: 활성 결과는 대시보드·대여소 목록·상세(`/api/dashboard`, `/api/dashboard/compare`, `/api/stations`, 기간·권역 선택지 `/api/results/*`; KPI 2개·차트 2개, 점검 후보 순유출 ≥ +10)에 쓰입니다(D-020~D-023).
+9. **점검 요청**: 사용자는 대여소 상세에서 점검 요청을 등록하고(`POST /api/stations/{station_id}/requests`), 관리자는 조치 요청 관리에서 상태를 바꿉니다(`PUT /api/admin/requests/{id}/status`, `version` 낙관적 잠금, 409 시 `current` 반환). 요청과 처리 이력은 `inspection_requests`·`inspection_request_logs`에 저장합니다(D-040~D-042).
+10. **정리**: 미리보기 후 24시간 지난 미반영 업로드는 `EXPIRED`로 바꾸고 파일을 지웁니다. 미리보기 요청마다 자동 실행되고, `cd backend && uv run python -m app.cli cleanup-uploads`로 직접 실행할 수도 있습니다(D-024).
+11. **확인 실적**: 개발 DB 반영 실적은 `station_hourly` 6,998행, 대여소 2,643곳입니다. 백엔드는 pytest 288건 통과, 화면 7개(`/admin/results`, `/dashboard`, `/stations`, `/stations/:stationId`, `/my/requests`, `/admin/requests`, `/admin/requests/:id`)는 build·lint 통과를 확인했습니다. 2026-12-06 통합 qa(ROADMAP 6.3, D-066)에서 화면 기능 검사 E 73건을 포함한 375건이 모두 통과했습니다(근거 `work/HANDOFF.md` 4절). 실서버에서 하지 않은 항목(REFRESH 24시간 만료 실제 경과, 동시 반영 409 등)은 HANDOFF 4절에 미확인으로 남아 있습니다.
 
 ## 4. 소스 구조
 

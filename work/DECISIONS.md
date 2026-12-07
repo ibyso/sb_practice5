@@ -54,7 +54,7 @@
 | D-036 | 회원 | 관리자는 전체 회원 조회, 수정·상태 변경은 하위 역할 + 위임 범위만 | P-7 승인 | 일부 정정: 회원 관리에는 위임 미적용, 실행권 + 하위 역할만 (docs/03 1·5절, 2026-12-04) |
 | D-037 | 회원 | 로그인 아이디: 영문 소문자로 시작, 영문 소문자·숫자·`_` 4~20자, 소문자 저장 | P-8 승인 | 확정 |
 | D-038 | 인증 | 세션 로그인 후 8시간 절대 만료 | 검토안 P-9 | 대체됨 → D-039 |
-| D-039 | 인증 | **유휴 만료 + refresh token 연장**: 짧은 수명의 `session_token`(15분)과 회전형 `refresh_token`(유휴 30분)을 각각 HttpOnly 쿠키로 발급. API 호출이 없으면 30분 뒤 만료, 호출이 있으면 `POST /api/auth/refresh`로 두 토큰을 재발급해 연장. 사용된 refresh token 재사용 감지 시 로그인 묶음 전체 폐기. 수치(15분/30분)는 설정값 | 사용자 지시 2026-12-04. 요구사항 7.1의 `Max-Age=28800` 고정 만료와 다름 → 사용자 지시 우선 (세부는 `docs/01_auth.md`) | 확정 |
+| D-039 | 인증 | **유휴 만료 + refresh token 연장**: 짧은 수명의 `session_token`(15분)과 회전형 `refresh_token`(유휴 30분)을 각각 HttpOnly 쿠키로 발급. API 호출이 없으면 30분 뒤 만료, 호출이 있으면 `POST /api/auth/refresh`로 두 토큰을 재발급해 연장. 사용된 refresh token 재사용 감지 시 로그인 묶음 전체 폐기. 수치(15분/30분)는 설정값 | 사용자 지시 2026-12-04. 요구사항 7.1의 `Max-Age=28800` 고정 만료와 다름 → 사용자 지시 우선 (세부는 `docs/01_auth.md`) | 확정 (수치 변경됨 → D-067) |
 
 ## 점검 요청 (구현은 D-004에 따라 대기)
 
@@ -84,3 +84,6 @@
 | D-064 | 범위 | D-004 대기 해제: SYNCBOX 결과 `datas/station_hourly.csv`(6,998행) 제공됨 → ROADMAP 8단계 착수. 최초 관리자는 head_agent가 임의 생성(`superadmin`)해 사용자에게 전달(비밀번호는 문서·저장소에 기록하지 않음) | 사용자 지시 2026-12-04 | 확정 |
 | D-065 | 결과 | docs/06_results.md 11절 Q-1~Q-18 권장안 채택(헤더 순서 자유·기간 07:00+3시간 강제·행 오류 시 미리보기 201+INVALID·업로드 10MiB/50,000행·오류 CSV BOM·409 공통 오류에 선택 필드 `current` 추가 등). 리비전 0006_results, 테이블 6·API 21 | 8.1 계약 검토, 집계 수치 head 재계산 일치 — head_agent 판단 | 확정 (docs/06) |
 | D-066 | 운영 | 제출 전 통합 검증(ROADMAP 6.3): 실서버 검증 스크립트는 스크래치패드가 아니라 **`tools/qa/`**에 작성·보관(`qa_api.py` 테스트 DB 서버 기동+API 실호출, `qa_browser.py` headless Chrome/Edge CDP 화면 기능, 보조 `qa_common.py` 공통·`qa_schema.py` 스키마 대조). 쓰기는 테스트 DB·별도 UPLOAD_DIR만. **mermaid 렌더링은 검증하지 않음.** 커밋·push는 사용자 지시 시에만 | 사용자 지시 2026-12-06 | 확정 (VERIFICATION 7절, qa-verifier 정의) |
+| D-067 | 인증 | **세션 만료 수치 변경**(D-039 동작 방식은 유지: 세션 토큰 + 회전형 refresh, refresh하면 두 토큰 재발급, 절대 상한 없음). `session_token`(ACCESS) 15분 → **8시간**(480분, `Max-Age=28800`), refresh하면 다시 8시간. `refresh_token` 유휴 30분 → **24시간**(1440분, `Max-Age=86400`), 마지막 발급(로그인·refresh) 시점부터. 설정 키 `ACCESS_TOKEN_MINUTES`(기본 480)·`REFRESH_IDLE_MINUTES`(기본 1440) | 사용자 지시 2026-12-07 (1-A, 2-A) | 확정 |
+| D-068 | 운영 | 독립 코드 리뷰·QA·교차 검증은 `codex-agent`에 위임(Codex 호출은 codex-agent 경유만). 검증 목적·대상만 전달하고 개발 중 판단·예상 결함·기존 QA 결과는 전달하지 않음. Codex는 읽기 전용, 조치·보완안 없이 결과만 반환. 검증 완료 전 개발 에이전트 소스 수정 중지. 결과는 head_agent가 취합·보고하고, 결함은 별도 검토 후 수정 지시 | 사용자 지시 2026-12-07 | 확정 (ORCHESTRATION 15절) |
+| D-069 | 운영 | D-068·D-061 보완: codex-agent는 **통합 검증 시 사용자의 Codex 사용 요청이 있을 때만** 사용. 단위 테스트 및 소규모 검증 절차는 qa-verifier를 그대로 기용(D-061의 '6.1에서만' 제한을 대체). 통합 검증도 Codex 요청이 없으면 qa-verifier | 사용자 지시 2026-12-07 | 확정 (ORCHESTRATION 15절, VERIFICATION 7절) |
