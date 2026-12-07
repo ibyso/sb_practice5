@@ -6,7 +6,7 @@
 - qa는 **6.1 통합 검증에서만** 실시(D-061, 2026-12-04). 이전 기준(1.4·2·3단계·5.3 직전·8.3)은 폐지. 1.4·2·3단계 qa는 이미 완료.
 - 서브에이전트 로그: `work/AGENT_LOG.md`. 세션 중지 조건: 컨텍스트 40% 이상 또는 5시간 토큰 한도 90% 이상 소모(ORCHESTRATION 14절, D-059).
 
-**▶ 현재 위치: 6.3 제출 전 통합 재검증 완료(2026-12-06, 375/375, 결함 0) — 전체 단계 완료. 남은 것: 사용자 지시 시 커밋·push. 결과는 work/HANDOFF.md 4절**
+**▶ 현재 위치: 9단계(독립 QA 결함 수정) 태스크 생성 완료(2026-12-07), 9.1 방식 A 확정 — 착수 지시 대기. 이전 단계 0~8·6.3은 완료**
 
 ## 전체 인덱스
 
@@ -21,6 +21,7 @@
 | 6 | 통합 검증 (qa) | T3-1 | ✅ (6.3 2026-12-06 포함) |
 | 7 | 제출 문서 (readMe·요구사항 정의서·API 명세서·테이블 정의서·아키텍처) | T3-2 | ✅ |
 | 8 | SYNCBOX 결과 의존 기능 | T4-1~T4-6 | ✅ (D-064로 착수, 2026-12-06 완료) |
+| 9 | 독립 QA(Codex 정적) 결함 수정 | T5-1~T5-7 | ⬜ (D-071, 2026-12-07 태스크 생성, 착수 지시 대기) |
 
 ## 일시 정지 항목 대조 (2026-12-04)
 
@@ -128,6 +129,72 @@
 | 8.7 | 오류 행 CSV 다운로드 | T4-5 | ✅ errors.csv(BOM) · 화면 다운로드 버튼 ✅ 2026-12-06
 | 8.8 | 제출 문서 갱신 | - | ✅ 2026-12-06 readMe·docs/10~13
 
+## 9. 독립 QA(Codex 정적) 결함 수정 ⬜ (T5, D-071, 2026-12-07 사용자 지시)
+
+- 대상: QA 1·3·6·7·8·10·11번(head_agent 타당성 검토 후 사용자 지정). 4번 보류, 2·5·9·12·13번은 기록만(`work/TASKS.md` T5 표).
+- **공통 규칙:** 수정 영역 밖 파일의 코드 수정은 최소화. 수정 기능의 다른 사용처(호출부·화면·`tools/qa/`·테스트)에 영향이 있는지 확인해 보고에 "영향 확인" 항목으로 적음. API·DTO·쿠키 값·DB 스키마 변경이 필요하면 구현하지 않고 정지-결정. 새 잠금 경로는 `begin_locking(db)`로 시작(docs/00 7절). 각 태스크에 재현 테스트를 추가(수정 전 실패 → 수정 후 통과를 확인).
+- **실행 순서:** 백엔드는 테스트 DB를 공유하므로 9.2 → 9.3 → 9.6 → 9.4 → 9.5 순차. 9.1(프런트)은 방식 확정 후 백엔드와 병렬 가능. 마지막에 9.7 통합 검증.
+- **완료 판정(head_agent):** 각 태스크의 완료 기준 명령 1회 재실행 + diff 범위 확인(지정 파일 밖 변경 여부).
+
+| 번호 | 작업 | ID | 상태 |
+|---|---|---|---|
+| 9.1 | ACCESS 쿠키 만료 시 열린 화면 자동 연장 (QA 1) | T5-1 | ⬜ (방식 A 확정) |
+| 9.2 | 로그인·비밀번호 변경 경합 (QA 3) | T5-2 | ⬜ |
+| 9.3 | 권한 동시 부여 500 → 409 (QA 6) | T5-3 | ⬜ |
+| 9.4 | 결과 미리보기 키 중복 판정·긴 정수 (QA 7·8) | T5-4 | ⬜ |
+| 9.5 | 원본 적재 동시 실행 (QA 10) | T5-5 | ⬜ |
+| 9.6 | 상태 변경 정수 필드 엄격 검증 (QA 11) | T5-6 | ⬜ |
+| 9.7 | 통합 검증 | T5-7 | ⬜ |
+
+### 9.1 ACCESS 쿠키 만료 시 자동 연장 (QA 1, frontend-dev)
+- **원인:** `session_token` 쿠키 `Max-Age`(28800)가 DB `expires_at`과 같아, 만료 시 브라우저가 쿠키를 먼저 지움 → 서버는 `deps.py:43`에서 `AUTH_REQUIRED` 반환 → `client.ts:269-289`는 회전 경합이 아니면 `/login`으로 보냄. REFRESH(24시간)가 유효해도 연장되지 않아 01_auth 2절 "ACCESS 만료 후 refresh로 연장"과 어긋남.
+- **처리 방식: A 확정**(사용자 지시 2026-12-07)
+  - **A (확정, 프런트만):** 일반 API의 401 `AUTH_REQUIRED`도 refresh 1회 시도 후 원 요청 1회 재시도(앱 시작 경로 `AuthContext.tsx:103`과 같은 처리). refresh 실패(401) 시 기존대로 세션 만료 → `/login`. API·DTO·쿠키 값 변경 없음. 계약 문구 보완: docs/01 9절 139행, docs/05 8·50·56행(05의 '계약 외 승인 처리'를 갱신).
+  - B (채택 안 함, 백엔드): ACCESS 쿠키 `Max-Age`를 토큰 만료보다 길게(예: REFRESH와 같은 24시간) 두어 서버가 `TOKEN_EXPIRED`를 돌려주게 함. 쿠키 값 계약(docs/01 2절, D-067 `Max-Age=28800`) 변경 필요.
+- **수정 파일(A):** `frontend/src/api/client.ts`(필요 시 `AuthContext.tsx`), docs/01·docs/05 문구 → `submission/` 재복사(readMe 12.1절).
+- **영향 확인:** 로그아웃 후·계정 비활성화·세션 폐기(`AUTH_REQUIRED`)에서 refresh 실패 → 로그인 이동이 유지되는지, 무한 재시도 없음(재시도 1회), `noAuthRecovery`·`AUTH_ENTRY` 경로, 기존 refresh 경합 보정(05 56행), `tools/qa/qa_browser.py` 시나리오.
+- **완료 기준:** `npm run build`·lint 통과. 쿠키 없는 상태+유효 REFRESH에서 보호 API 호출 시 refresh 후 성공(실서버 또는 qa_browser), REFRESH 무효 시 `/login` 이동.
+
+### 9.2 로그인·비밀번호 변경 경합 (QA 3, backend-dev)
+- **원인:** `services/auth.py:61-78` 로그인은 사용자 행을 잠그지 않고 읽고 → 비밀번호 검증(느림) → 세션 저장. `api/me.py:59-72` 비밀번호 변경도 잠금 없이 그 시점 세션만 폐기. 로그인이 변경 커밋 뒤에 커밋되면 예전 비밀번호로 검증된 세션이 남음.
+- **방식:** 두 경로를 같은 사용자 행 잠금으로 직렬화. 로그인은 비밀번호 검증 뒤 `begin_locking` + 사용자 행 `FOR UPDATE`로 다시 읽어 `password_hash`가 검증한 값과 같고 `ACTIVE`인지 재확인한 뒤 세션 저장(다르면 같은 401 `LOGIN_FAILED`). 비밀번호 변경은 사용자 행 `FOR UPDATE` 후 검증·변경·다른 세션 폐기. API·DTO 변경 없음.
+- **수정 파일:** `backend/app/services/auth.py`(login), `backend/app/api/me.py`(change_password), `backend/tests/test_auth.py`(경합 재현 테스트).
+- **영향 확인:** 로그인 호출부(`api/auth.py`, `tools/qa/`, 시드), refresh·`get_current_user`·회원 비활성화(`revoke_user_sessions`) 동작 불변, 잠금 순서 교착 여부(회원 관리의 SUPER 잠금 순서, docs/00 7절), 1020·1213 → 409 안전망.
+- **완료 기준:** `uv run pytest tests/test_auth.py` 전부 통과 + 경합 재현 테스트(변경 커밋 후 로그인 커밋 시 세션 미발급 또는 폐기) 통과, `uv run pytest` 전체 통과.
+
+### 9.3 권한 동시 부여 500 → 409 (QA 6, backend-dev)
+- **원인:** `api/admin_permissions.py:132-134`·`:156-160`가 `db.get()` 확인 후 잠금 없이 INSERT → 동시 요청 시 PK 중복 1062 → 공통 처리기(`core/errors.py:156-165`)가 1020·1213만 409로 바꿔 500. 11_api 112행은 DB 무결성 충돌을 409 `CONFLICT`로 규정.
+- **방식:** 두 PUT 처리기에서 커밋 시 `IntegrityError` 1062를 잡아 rollback 후 409 `CONFLICT`(공통 메시지) 반환. **공통 처리기 `core/errors.py`는 수정하지 않음**(다른 영역 영향 최소화).
+- **수정 파일:** `backend/app/api/admin_permissions.py`, `backend/tests/test_permissions.py`.
+- **영향 확인:** 회수(granted=false) 동시 요청 동작, 변경 기록(`permission_change_logs`)이 실패 요청에서 남지 않음, 프런트 `PermissionsPage.tsx`가 PUT 409를 오류 안내로 표시하는지(수정하지 않고 확인만, 문제 있으면 보고), 다른 처리기의 `IntegrityError` 처리(`services/users.py`·`inspection.py`·`results.py`) 불변.
+- **완료 기준:** 동시 부여 재현 테스트(두 세션 INSERT 경합) 409 확인, `uv run pytest tests/test_permissions.py`·전체 통과.
+
+### 9.4 결과 미리보기 키 중복 판정·긴 정수 (QA 7·8, backend-dev)
+- **원인 7:** 미리보기 결과 키·대여소 속성 비교는 Python 문자열 그대로(대소문자 구분, `result_file.py:353-365`), DB 고유 키는 `utf8mb4_unicode_ci`(대소문자 등 구분 안 함). 원본 대여소가 비면 `STATION_NOT_FOUND`도 생략되어 미리보기 VALID → 반영 시 1062 → "다른 반영과 동시에" 409(`results.py:554-555`)로 원인과 다른 안내.
+- **원인 8:** `_integer`가 정규식 통과 후 `int(value)` → Python 정수 문자열 자릿수 제한(4300) 초과 시 `ValueError`가 `_CellError` 처리 밖으로 나가 500(2026-12-07 실행 재현).
+- **방식 7:** 결과 키·대여소 속성 충돌 판정의 대여소 ID 비교를 **DB 정렬 규칙과 같은 기준**으로 함. Python의 `lower()`·`casefold()` 근사는 쓰지 않고 MariaDB `WEIGHT_STRING(… COLLATE utf8mb4_unicode_ci)` 등 DB 기준 비교 키를 사용(호출부에서 DB로 계산해 전달). 저장 값은 가공하지 않음(원문 유지, content_hash 불변). 판정 기준은 docs/06 2.3절 `DUPLICATE_KEY` 행에 문구로 명시 → `submission/` 재복사.
+- **방식 8:** 자릿수 초과 등 변환 실패를 `_CellError("INVALID_INTEGER", … 허용 범위)`로 처리(변환 전 길이 검사 또는 `ValueError` 포착).
+- **수정 파일:** `backend/app/services/result_file.py`(+필요 시 `services/results.py` 미리보기 호출부), `backend/tests/test_results_upload.py`, `docs/06_results.md` 문구.
+- **영향 확인:** `parse_file`/`validate_rows` 호출부 전체(미리보기·재반영·`tools/make_test_xlsx.py`·`tools/qa/`), 기존 정상 파일(`backend/storage/station_hourly.xlsx`, 6,998행) 미리보기 결과·소요 시간 변화 없음, 이미 반영된 결과의 `ALREADY_APPLIED` 판정 불변, 오류 CSV 출력.
+- **완료 기준:** 대소문자만 다른 대여소 ID 두 행 → 미리보기 `DUPLICATE_KEY`(원본 대여소 빈 상태 포함), 5,000자리 정수 문자열 → `INVALID_INTEGER` 행 오류(201), `uv run pytest tests/test_results_upload.py tests/test_results_analysis.py`·전체 통과.
+
+### 9.5 원본 적재 동시 실행 (QA 10, backend-dev)
+- **원인:** `tools/load_raw.py:236-262`가 잠금 없는 SELECT로 기존 적재본을 확인 후 INSERT. `raw_import_files.file_kind`는 일반 인덱스, `raw_stations` 고유 키는 (import_file_id, station_id) → 빈 DB에서 두 프로세스가 동시에 같은 종류를 적재하면 둘 다 커밋.
+- **방식:** **스키마 변경 없이** 종류별 직렬화(예: 트랜잭션 시작 시 MariaDB `GET_LOCK('load_raw:<file_kind>', timeout)` → 확인·적재 → `RELEASE_LOCK`). 잠금을 못 얻으면 그 파일은 `[실패]`로 사유 출력(종료 코드 1). docs/04 2절 문구에 동시 실행 처리 한 줄 추가 → `submission/` 재복사.
+- **수정 파일:** `tools/load_raw.py`, `backend/tests/test_raw.py`, `docs/04_raw_data.md` 문구.
+- **영향 확인:** `--replace`·`--use-test-db`·건너뜀(같은 sha256)·거부 동작 불변, 조회 API(`/api/admin/raw/*`)·결과 미리보기의 원본 대여소 조회 영향 없음, 잠금 해제 누락(예외 경로) 없음.
+- **완료 기준:** 테스트 DB에서 같은 종류 동시 적재 재현 테스트 → 적재본 1건만 커밋, `uv run pytest tests/test_raw.py`·전체 통과. 개발 DB에는 적재하지 않음.
+
+### 9.6 상태 변경 정수 필드 엄격 검증 (QA 11, backend-dev)
+- **원인:** `api/requests.py:31-35` `StatusChange`의 `version`·`relocation_qty`가 lax `int` → JSON `true`→1, `"2"`→2, `1.0`→1로 조용히 변환(2026-12-07 실행 재현). docs/00 77행 "값을 조용히 바꾸지 않습니다" 위반.
+- **방식:** 두 필드를 `StrictInt`(기존 `schemas/permissions.py`와 같은 방식)로 바꾸고 범위 검사 유지. 위반 시 기존 400 `VALIDATION_ERROR` 형식.
+- **수정 파일:** `backend/app/api/requests.py`, `backend/tests/test_inspection_requests.py`.
+- **영향 확인:** 프런트 `RequestDetailPage.tsx`는 `version`·`relocation_qty`를 number로 보냄(head 확인), `tools/qa/qa_api.py`도 정수 전송(head 확인) — 실제 호출로 재확인. **다른 요청 스키마의 lax int·bool 필드는 수정하지 않고 목록만 보고**(사용자 결정용).
+- **완료 기준:** `true`·`"2"`·`1.0` 입력 400, 정수 입력 정상, `uv run pytest tests/test_inspection_requests.py`·전체 통과.
+
+### 9.7 통합 검증 (qa-verifier, D-069)
+- 9.1~9.6 완료 후 전체 `uv run pytest`(테스트 DB), `tools/qa/qa_api.py`·`qa_browser.py`·`qa_schema.py` 회귀, 프런트 build·lint. 개발 DB는 쓰지 않음. 결과 수치를 이전 기준선(pytest 288, qa_api 297, qa_browser 73)과 비교.
+
 ---
 
 ## 진행 기록
@@ -153,3 +220,5 @@
 | 2026-12-06 | 새 PC 세팅(work/SETUP_NEW_PC.md)·개발 DB 결과 반영, 8.3~8.7 화면(F1~F3) 완료, docs/06 보완, 8.8 제출 문서 갱신. 사용자 지시로 인계 |
 | 2026-12-06 | main push, docs/06 계약 차이 3건 보완, 6.3 제출 전 통합 재검증 375/375(D-066, `tools/qa/` 4개), 문서 상태 표기 정리 |
 | 2026-12-07 | (ROADMAP 밖 사용자 지시) `submission/` 제출 폴더·아키텍처 구성도 갱신(SVG·PNG), 세션 만료 8시간·refresh 24시간(D-067), codex-agent·qa-verifier 운용(D-068·D-069), `tools/copy_submission.py`. 커밋·push |
+| 2026-12-07 | (ROADMAP 밖 사용자 지시) Codex 독립 QA: 정적 1회(결함 13건, 미검토), 실제 실행 1회(492건 중 PASS 480·BLOCKED 12, 결함 0, 검증 미완료). Codex QA 지침 D-070(`work/QA_TASKS.md`, 실제 실행 필수) 커밋·push |
+| 2026-12-07 | 정적 QA 13건 타당성 검토(타당 10·부분 타당 3, 8·11번 실행 재현) → 사용자 지정으로 9단계 T5 태스크 생성(1·3·6·7·8·10·11 수정, 4 보류, 2·5·9·12·13 기록만, D-071). 착수 지시 대기, 9.1 방식 확인 대기 |
