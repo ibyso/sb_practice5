@@ -15,3 +15,7 @@ frontend/dist/
 # 기타
 *.log
 .claude/settings.local.json
+# QA 실행 산출물 (Codex QA, D-070)
+qa_runs/
+QA_EXECUTION.jsonl
+QA_REPORT.md

@@ -9,8 +9,8 @@
 
 | 경로 | 참조 시점 및 내용 |
 |---|---|
-| [.claude/guides/ORCHESTRATION.md](.claude/guides/ORCHESTRATION.md) | 작업 분해·설계·위임·검토·보고, 사용자 결정 대기 및 범위 관리 (1·7·11절), **역할 분리·검수 2회 한도·일시 정지·작업 로그(13절), 세션 중지·인계 조건(14절), codex-agent 독립 검증(15절, D-068·D-069)** |
-| [.claude/guides/VERIFICATION.md](.claude/guides/VERIFICATION.md) | 검증 계획·실행, 개발 서버 운용 및 문제 확인 (5·6절), **qa-verifier는 단위·소규모 검증과 통합 검증, Codex는 사용자 요청 시 통합 검증에서만(7절, D-069)** |
+| [.claude/guides/ORCHESTRATION.md](.claude/guides/ORCHESTRATION.md) | 작업 분해·설계·위임·검토·보고, 사용자 결정 대기 및 범위 관리 (1·7·11절), **역할 분리·검수 2회 한도·일시 정지·작업 로그(13절), 세션 중지·인계 조건(14절), codex-agent 독립 검증(15절, D-068·D-069·D-070: `work/QA_TASKS.md` 지시서, 실제 실행 검증 필수·소스 수정 금지·증거 확보 시에만 완료)** |
+| [.claude/guides/VERIFICATION.md](.claude/guides/VERIFICATION.md) | 검증 계획·실행, 개발 서버 운용 및 문제 확인 (5·6절), **qa-verifier는 단위·소규모 검증과 통합 검증, Codex는 사용자 요청 시 통합 검증에서만·실제 실행 필수(7절, D-069·D-070)** |
 | [.claude/guides/CONTEXT.md](.claude/guides/CONTEXT.md) | 컨텍스트 파일의 역할 확인, 업무 인계·갱신·문서 작성·컨텍스트 압축 (2·8·9·10·12절) |
 
 ---

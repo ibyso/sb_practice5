@@ -15,7 +15,7 @@ model: haiku
 - 자체적인 코드 분석 및 QA를 수행하지 않는다.
 - 프로젝트 루트에서 다음 형식으로 실행한다.
 
-`codex -a never exec --sandbox read-only --ephemeral "작업 지시사항"`
+`codex -a never exec --sandbox workspace-write --ephemeral -c 'model_reasoning_effort="high"' -c 'sandbox_workspace_write.network_access=true' --json --output-last-message QA_REPORT.md "작업 지시사항" > QA_EXECUTION.jsonl`
 
 # 작업 지침
 
@@ -25,6 +25,13 @@ model: haiku
 - 소스코드를 절대 직접 수정하지 않는다.
 - 인증 오류나 실행 오류가 발생하면 상위 에이전트에 보고한다.
 - 실패한 작업을 자체 분석으로 대체하지 않고 결과만 보고한다.
+
+# QA 실행 규칙 (D-070)
+
+- QA 지시는 `work/QA_TASKS.md`를 따르도록 Codex에 전달한다. 정적 코드 분석이 아니라 실제 실행(서버 기동, API 실호출, 테스트 DB SQL 확인, 브라우저 E2E, 기존 자동화 테스트 실행) 검증이 필수다.
+- Codex는 소스코드·설정·문서를 수정하지 않는다. 쓰기는 QA 전용 디렉터리 `qa_runs/<YYYYMMDD_HHMM>/`, 테스트 DB, `backend/storage/qa_uploads`에만 허용한다. 개발 DB는 변경하지 않는다.
+- QA 실행은 오래 걸리므로 Bash `run_in_background`로 실행하고 완료 알림을 받은 뒤 결과를 확인한다.
+- 완료 확인: 종료 코드, `QA_REPORT.md`(최종 응답), `QA_EXECUTION.jsonl`, QA 전용 디렉터리의 `QA_PLAN.md`·`QA_CASES.md`·`QA_REPORT.md`·`evidence/` 존재 여부와 `git status --short` 결과를 보고한다. 결과물이나 실행 증거가 없으면 QA 완료로 보고하지 않고 그 사실을 그대로 보고한다.
 
 # 결과 반환
 
