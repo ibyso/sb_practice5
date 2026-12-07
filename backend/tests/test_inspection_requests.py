@@ -210,6 +210,26 @@ def test_admin_list(applied, login):
     assert a.get(ADMIN, params={"status": "X"}).status_code == 400
 
 
+# ---------------------------------------------------------------- 9.6 정수 엄격 검증(조용한 변환 금지)
+@pytest.mark.parametrize("field", ["version", "relocation_qty"])
+@pytest.mark.parametrize("bad", [True, "2", 1.0], ids=["bool_true", "str_2", "float_1.0"])
+def test_status_change_strict_int(applied, login, field, bad):
+    u, m = login("usr_q"), login("mid_q")
+    rid = create(u).json()["id"]
+    body = {"status": "IN_REVIEW", "version": 1, "reason": None, "relocation_qty": 2}
+    body[field] = bad
+    r = m.put(f"{ADMIN}/{rid}/status", json=body)
+    assert r.status_code == 400, r.json()
+    assert r.json()["code"] == "VALIDATION_ERROR" and r.json()["field"] == field
+    # 상태·version·relocation_qty 가 바뀌지 않음
+    det = m.get(f"{ADMIN}/{rid}").json()
+    assert det["status"] == "RECEIVED" and det["version"] == 1 and det["relocation_qty"] is None
+    assert [lg["to_status"] for lg in det["logs"]] == ["RECEIVED"]
+    # 정수 입력은 기존대로 처리
+    r = put_status(m, rid, "IN_REVIEW", 1, None, 2)
+    assert r.status_code == 200 and r.json()["version"] == 2 and r.json()["relocation_qty"] == 2
+
+
 # ---------------------------------------------------------------- 30 권한
 def test_permissions(applied, login, engine):
     u, a = login("usr_q"), login("adm_q")

@@ -12,9 +12,12 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.core.datetime_kst import format_kst, parse_kst
+
+# 대여소 ID 집합 → {ID: 비교 키}. 비교 키가 같으면 같은 대여소로 본다(validate_rows 참고).
+StationKeyFn = Callable[[set[str]], dict[str, Any]]
 
 SHEET_NAME = "result"
 MAX_ROWS = 50_000
@@ -56,6 +59,7 @@ ATTR_COLUMNS = ("station_name", "region_id", "region_name", "capacity")
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
 _INT_TEXT = re.compile(r"-?[0-9]+", re.ASCII)
+_INT_MAX_DIGITS = len(str(INT_MAX))  # 앞자리 0 을 뺀 자릿수가 이보다 길면 범위 밖(10자리)
 COMMUTE_START_HOUR = 7
 PERIOD_LENGTH = timedelta(hours=3)
 
@@ -267,6 +271,7 @@ def _integer(value: Any, col: str) -> int:
     if value is None or (isinstance(value, str) and value.strip() == ""):
         raise _required(col)
     bad = _CellError("INVALID_INTEGER", f"{_COLUMN_LABEL[col]} 값은 정수여야 합니다.")
+    out_of_range = _CellError("INVALID_INTEGER", f"{_COLUMN_LABEL[col]} 값이 허용 범위를 벗어났습니다.")
     if isinstance(value, bool):
         raise bad
     if isinstance(value, int):
@@ -278,11 +283,21 @@ def _integer(value: Any, col: str) -> int:
     elif isinstance(value, str):
         if not _INT_TEXT.fullmatch(value):
             raise bad
-        number = int(value)
+        # 변환 전 자릿수 검사: Python int() 의 자릿수 제한(4,300자리)에 걸려 ValueError(500)가 나지 않게 한다.
+        # 앞자리 0 은 기존과 같이 값으로 본다('007' = 7).
+        digits = value.lstrip("-").lstrip("0") or "0"
+        if len(digits) > _INT_MAX_DIGITS:
+            raise out_of_range
+        try:
+            number = int(digits)
+        except ValueError:
+            raise out_of_range from None
+        if value.startswith("-"):
+            number = -number
     else:
         raise bad
     if not INT_MIN <= number <= INT_MAX:
-        raise _CellError("INVALID_INTEGER", f"{_COLUMN_LABEL[col]} 값이 허용 범위를 벗어났습니다.")
+        raise out_of_range
     if col == "capacity" and number < 1:
         raise _CellError("NOT_POSITIVE", "거치 용량은 1 이상이어야 합니다.")
     if col in ("checkout_count", "return_count") and number < 0:
@@ -311,18 +326,31 @@ def _convert(values: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, _C
 
 # ---------------------------------------------------------------- 전체 검증
 def validate_rows(
-    header: list[str], rows: list[tuple[int, dict[str, Any]]], raw_station_ids: set[str] | None
+    header: list[str],
+    rows: list[tuple[int, dict[str, Any]]],
+    raw_station_ids: set[str] | None,
+    station_keys: StationKeyFn | None = None,
 ) -> ParsedFile:
-    """2.3 행 검증. raw_station_ids 가 None 이면 대여소 연결 검사(D-026)를 생략한다."""
+    """2.3 행 검증. raw_station_ids 가 None 이면 대여소 연결 검사(D-026)를 생략한다.
+
+    station_keys: 대여소 ID 문자열 집합 → {ID: 비교 키}. 결과 키 중복·대여소 속성 충돌 판정에서
+    대여소 ID 를 이 비교 키로 같다/다르다 판단한다. 서비스는 DB 정렬 규칙(고유 키 열과 같은
+    utf8mb4_unicode_ci)으로 계산한 키를 넘긴다. None 이면 문자열 그대로 비교(DB 없는 단위 검사용).
+    저장·해시·표시 값은 원문 그대로이며 비교에만 쓴다.
+    """
     col_pos = {name: i for i, name in enumerate(header)}
     errors: list[RowError] = []
     normalized: list[dict[str, Any]] = []
     base_period: tuple[datetime, datetime] | None = None
     first_key_row: dict[tuple, int] = {}
-    first_attr: dict[str, tuple[int, dict[str, Any]]] = {}
+    first_attr: dict[Any, tuple[int, dict[str, Any]]] = {}
 
-    for row_no, values in rows:
-        out, cell_errs = _convert(values)
+    # 1차: 셀 변환. 형식이 통과한 행의 서로 다른 대여소 ID 만 모아 비교 키를 한 번에 구한다.
+    converted = [(row_no, *_convert(values)) for row_no, values in rows]
+    ids = {out["station_id"] for _row_no, out, cell_errs in converted if not cell_errs}
+    keys: dict[str, Any] = station_keys(ids) if station_keys is not None and ids else {}
+
+    for row_no, out, cell_errs in converted:
         row_errs: dict[str, RowError] = {}
         for col, exc in cell_errs:
             row_errs[col] = RowError(row_no, col, exc.code, exc.message)
@@ -350,19 +378,20 @@ def validate_rows(
                 add("hour_start", "HOUR_NOT_ON_HOUR", "시간대 시작은 정각이어야 합니다.")
             if hs < ps or hs >= pe:
                 add("hour_start", "HOUR_OUT_OF_PERIOD", "시간대 시작이 기준 기간 밖에 있습니다.")
-            key = (ps, pe, out["station_id"], hs)
+            sid = out["station_id"]
+            sid_key = keys[sid] if station_keys is not None else sid  # 대여소 ID 비교 키
+            key = (ps, pe, sid_key, hs)
             if key in first_key_row:
                 add("station_id", "DUPLICATE_KEY", f"{first_key_row[key]}행과 결과 키가 중복됩니다.")
             else:
                 first_key_row[key] = row_no
-            sid = out["station_id"]
-            if sid in first_attr:
-                first_row, attrs = first_attr[sid]
+            if sid_key in first_attr:
+                first_row, attrs = first_attr[sid_key]
                 for col in ATTR_COLUMNS:
                     if out[col] != attrs[col]:
                         add(col, "STATION_ATTR_CONFLICT", f"{first_row}행과 같은 대여소의 {_COLUMN_LABEL[col]} 값이 다릅니다.")
             else:
-                first_attr[sid] = (row_no, {c: out[c] for c in ATTR_COLUMNS})
+                first_attr[sid_key] = (row_no, {c: out[c] for c in ATTR_COLUMNS})
             if raw_station_ids is not None and sid not in raw_station_ids:
                 add("station_id", "STATION_NOT_FOUND", "원본 대여소에 없는 대여소 ID입니다.")
             out["row_no"] = row_no
@@ -384,10 +413,12 @@ def validate_rows(
     return parsed
 
 
-def parse_file(path: Path, raw_station_ids: set[str] | None) -> ParsedFile:
+def parse_file(
+    path: Path, raw_station_ids: set[str] | None, station_keys: StationKeyFn | None = None
+) -> ParsedFile:
     """파일 수준 검사(2.2의 5~9) + 행 검증(2.3). 파일 수준 오류는 FileLevelError."""
     header, rows = read_rows(path)
-    return validate_rows(header, rows, raw_station_ids)
+    return validate_rows(header, rows, raw_station_ids, station_keys)
 
 
 # ---------------------------------------------------------------- 내용 해시(2.5)

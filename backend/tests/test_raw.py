@@ -398,6 +398,135 @@ def test_bulk_insert_in_batches_of_1000(clean_db, tmp_path, monkeypatch):
     assert raw_counts(clean_db)["CHECKOUTS"] == 2500
 
 
+# ---- 같은 종류 동시 적재 직렬화 (9.5, GET_LOCK) ----
+def _kind_lock_name(engine, kind: str) -> str:
+    """load_raw 가 쓰는 종류별 이름 잠금(DB 이름 포함, 다른 DB 적재와 충돌하지 않음)."""
+    return f"load_raw:{engine.url.database}:{kind}"
+
+
+def _pause_after_existing_check(monkeypatch, wait_seconds: float = 2.0):
+    """기존 적재본 확인 SELECT 직후 두 스레드가 서로를 기다리게 해 경쟁 구간을 강제로 겹친다.
+    잠금으로 직렬화되면 한쪽은 GET_LOCK 에서 대기하므로 Barrier 가 시간 초과로 깨지고 각자 계속 진행한다."""
+    import threading
+
+    from sqlalchemy.engine import Connection
+    from sqlalchemy.sql import Select
+
+    barrier = threading.Barrier(2)
+    original = Connection.execute
+
+    def spy(self, statement, parameters=None, *a, **kw):
+        res = original(self, statement, parameters, *a, **kw)
+        if isinstance(statement, Select) and "raw_import_files" in str(statement):
+            try:
+                barrier.wait(timeout=wait_seconds)
+            except threading.BrokenBarrierError:
+                pass
+        return res
+
+    monkeypatch.setattr(Connection, "execute", spy)
+
+
+def _run_concurrently(engine, spec, paths, replace=False):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(load_raw.load_file, engine, spec, p, replace) for p in paths]
+        return [f.result(timeout=60) for f in futures]
+
+
+def test_concurrent_same_file_loads_only_once(clean_db, tmp_path, monkeypatch):
+    """빈 DB 에서 두 쪽이 같은 파일을 동시에 적재 → 적재본 1건만 커밋, 다른 쪽은 대기 후 건너뜀."""
+    path = write_csv(tmp_path / "master.csv", STATION_HEAD, [STATION_OK])
+    _pause_after_existing_check(monkeypatch)
+    results = _run_concurrently(clean_db, SPEC["STATIONS"], [path, path])
+    monkeypatch.undo()
+    assert sorted(r.status for r in results) == ["LOADED", "SKIPPED"], [(r.status, r.errors) for r in results]
+    assert raw_counts(clean_db) == {"files": 1, "STATIONS": 1, "CHECKOUTS": 0, "RETURNS": 0}
+    assert sql(clean_db, "SELECT IS_FREE_LOCK(:n)", n=_kind_lock_name(clean_db, "STATIONS")).scalar() == 1
+
+
+def test_concurrent_different_files_second_refused(clean_db, tmp_path, monkeypatch):
+    """sha256 이 다른 같은 종류 파일 동시 적재 → 1건만 커밋, 다른 쪽은 기존 규칙대로 거부(--replace 안내)."""
+    a = write_csv(tmp_path / "events_checkout.csv", EVENT_HEAD, [EVENT_OK])
+    d = tmp_path / "b"
+    d.mkdir()
+    b = write_csv(d / "events_checkout.csv", EVENT_HEAD, [EVENT_OK, EVENT_OK.replace("E-1", "E-2")])
+    _pause_after_existing_check(monkeypatch)
+    results = _run_concurrently(clean_db, SPEC["CHECKOUTS"], [a, b])
+    monkeypatch.undo()
+    assert sorted(r.status for r in results) == ["FAILED", "LOADED"], [(r.status, r.errors) for r in results]
+    failed = next(r for r in results if r.status == "FAILED")
+    assert "--replace" in failed.errors[0]
+    assert raw_counts(clean_db)["files"] == 1
+    loaded = next(r for r in results if r.status == "LOADED")
+    assert raw_counts(clean_db)["CHECKOUTS"] == loaded.row_count
+
+
+def test_concurrent_replace_serialized_single_file(clean_db, tmp_path, monkeypatch):
+    """--replace 동시 실행도 직렬화되어 최종 적재본은 1건."""
+    a = write_csv(tmp_path / "events_return.csv", EVENT_HEAD, [EVENT_OK])
+    d = tmp_path / "b"
+    d.mkdir()
+    b = write_csv(d / "events_return.csv", EVENT_HEAD, [EVENT_OK, EVENT_OK.replace("E-1", "E-2")])
+    _pause_after_existing_check(monkeypatch)
+    results = _run_concurrently(clean_db, SPEC["RETURNS"], [a, b], replace=True)
+    monkeypatch.undo()
+    assert [r.status for r in results] == ["LOADED", "LOADED"]
+    c = raw_counts(clean_db)
+    assert c["files"] == 1 and c["RETURNS"] in (1, 2)
+    assert sql(clean_db, "SELECT row_count FROM raw_import_files").scalar() == c["RETURNS"]
+
+
+def test_lock_timeout_fails_with_exit_1_and_no_change(clean_db, tmp_path, monkeypatch, capsys):
+    """다른 접속이 그 종류의 잠금을 쥐고 있으면 timeout 후 [실패]·종료 코드 1, 그 종류 데이터 변화 없음.
+    다른 종류는 각자 처리된다."""
+    write_csv(tmp_path / "master.csv", STATION_HEAD, [STATION_OK])
+    write_csv(tmp_path / "events_checkout.csv", EVENT_HEAD, [EVENT_OK])
+    write_csv(tmp_path / "events_return.csv", EVENT_HEAD, [EVENT_OK])
+    monkeypatch.setattr(load_raw, "LOCK_TIMEOUT_SECONDS", 1, raising=False)
+    name = _kind_lock_name(clean_db, "STATIONS")
+    with clean_db.connect() as holder:
+        assert holder.execute(text("SELECT GET_LOCK(:n, 0)"), {"n": name}).scalar() == 1
+        try:
+            t0 = time.perf_counter()
+            code = load_raw.main(["--data-dir", str(tmp_path), "--use-test-db"])
+            elapsed = time.perf_counter() - t0
+        finally:
+            holder.execute(text("SELECT RELEASE_LOCK(:n)"), {"n": name})
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "[실패] STATIONS master.csv: 오류 1건" in captured.err
+    assert "다른 적재가 진행 중" in captured.err
+    assert "[적재] CHECKOUTS events_checkout.csv: 1행" in captured.out
+    assert "[적재] RETURNS events_return.csv: 1행" in captured.out
+    assert raw_counts(clean_db) == {"files": 2, "STATIONS": 0, "CHECKOUTS": 1, "RETURNS": 1}
+    assert elapsed >= 1
+
+
+def test_lock_released_on_exception(clean_db, tmp_path, monkeypatch):
+    """적재 도중 DB 예외가 나도 잠금이 해제되고 트랜잭션은 롤백된다(다음 적재가 바로 가능)."""
+    from sqlalchemy.engine import Connection
+    from sqlalchemy.exc import OperationalError
+
+    path = write_csv(tmp_path / "master.csv", STATION_HEAD, [STATION_OK])
+    original = Connection.execute
+
+    def boom(self, statement, parameters=None, *a, **kw):
+        if isinstance(parameters, list):  # 행 bulk insert 시점
+            raise OperationalError("bulk insert", {}, Exception("강제 실패"))
+        return original(self, statement, parameters, *a, **kw)
+
+    monkeypatch.setattr(Connection, "execute", boom)
+    results = load_raw.load_all(clean_db, tmp_path, replace=False)
+    monkeypatch.undo()
+    assert results[0].status == "FAILED" and results[0].errors == ["DB 오류: OperationalError"]
+    assert raw_counts(clean_db)["files"] == 0
+    assert sql(clean_db, "SELECT IS_FREE_LOCK(:n)", n=_kind_lock_name(clean_db, "STATIONS")).scalar() == 1
+    monkeypatch.setattr(load_raw, "LOCK_TIMEOUT_SECONDS", 1, raising=False)
+    assert load_raw.load_file(clean_db, SPEC["STATIONS"], path, replace=False).status == "LOADED"
+
+
 # ======================================================================
 # 2. 조회 API — 적재 없음·권한
 # ======================================================================

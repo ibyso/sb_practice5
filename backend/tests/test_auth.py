@@ -598,3 +598,102 @@ def test_500_log_hides_sql_parameters(client, monkeypatch, caplog):
     assert r.status_code == 500 and r.json()["code"] == "INTERNAL_ERROR" and r.json()["trace_id"]
     assert "no_such_table_x" in caplog.text  # 오류 상세는 로그에 남는다
     assert marker not in caplog.text and marker not in r.text
+
+
+# ---------------------------------------------------------------------------
+# 9.2 로그인·비밀번호 변경 경합 (독립 QA 3번)
+# ---------------------------------------------------------------------------
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+def _login_status(app, login_id: str, password: str) -> tuple[int, dict, TestClient]:
+    c = TestClient(app)
+    r = c.post("/api/auth/login", json={"login_id": login_id, "password": password})
+    return r.status_code, r.json(), c
+
+
+def test_race_password_changed_during_login_verification(login, make_user, app, monkeypatch):
+    """로그인이 예전 비밀번호를 검증한 직후, 저장 전에 비밀번호 변경이 커밋되면
+    예전 비밀번호로 검증된 세션이 발급·잔존하면 안 된다."""
+    from app.services import auth as auth_service
+
+    make_user("user_a")
+    changer = login("user_a")  # 비밀번호를 바꿀 기존 세션
+    new_pw = "race new password 1"
+    change_result: dict = {}
+    original_verify = auth_service.verify_password
+    fired = threading.Event()
+
+    def _change_password():
+        r = changer.put(
+            "/api/me/password",
+            json={"current_password": PW, "new_password": new_pw, "new_password_confirm": new_pw},
+        )
+        change_result["status"] = r.status_code
+
+    def _verify_then_change(password, password_hash):
+        ok = original_verify(password, password_hash)
+        if not fired.is_set():
+            fired.set()
+            # 로그인의 비밀번호 검증과 세션 저장 사이에 비밀번호 변경을 끝까지 커밋시킨다
+            t = threading.Thread(target=_change_password)
+            t.start()
+            t.join(timeout=30)
+            assert not t.is_alive(), "비밀번호 변경이 로그인 검증 단계에서 막혀 끝나지 않았습니다."
+        return ok
+
+    monkeypatch.setattr(auth_service, "verify_password", _verify_then_change)
+    status, body, c = _login_status(app, "user_a", PW)
+    monkeypatch.setattr(auth_service, "verify_password", original_verify)
+
+    assert change_result.get("status") == 204
+    # 잠근 뒤 재확인에서 해시가 바뀐 것을 보고 기존과 같은 401 LOGIN_FAILED (세션 미발급)
+    assert status == 401 and body["code"] == "LOGIN_FAILED", body
+    assert body["message"] == "아이디 또는 비밀번호가 올바르지 않습니다."
+    assert not c.cookies.get("session_token")
+    # 새 비밀번호 로그인은 정상, 예전 비밀번호 로그인은 실패
+    assert _login_status(app, "user_a", PW)[0] == 401
+    assert _login_status(app, "user_a", new_pw)[0] == 200
+    assert changer.get("/api/me").status_code == 200  # 변경한 세션은 유지
+
+
+def test_race_login_during_password_change(login, make_user, app, monkeypatch):
+    """비밀번호 변경이 진행 중(새 해시 계산 후 커밋 전)에 예전 비밀번호 로그인이 들어와도
+    그 로그인 세션이 변경 커밋 뒤에 살아남으면 안 된다."""
+    from app.api import me as me_api
+
+    make_user("user_a")
+    changer = login("user_a")
+    new_pw = "race new password 2"
+    login_result: dict = {}
+    original_hash = me_api.hash_password
+    threads: list[threading.Thread] = []
+
+    def _login_old():
+        login_result["value"] = _login_status(app, "user_a", PW)
+
+    def _hash_then_wait(password):
+        hashed = original_hash(password)
+        # 변경 트랜잭션이 커밋되기 전에 예전 비밀번호 로그인을 시작시키고 진행할 시간을 준다
+        t = threading.Thread(target=_login_old)
+        threads.append(t)
+        t.start()
+        t.join(timeout=2.0)
+        return hashed
+
+    monkeypatch.setattr(me_api, "hash_password", _hash_then_wait)
+    r = changer.put(
+        "/api/me/password", json={"current_password": PW, "new_password": new_pw, "new_password_confirm": new_pw}
+    )
+    monkeypatch.setattr(me_api, "hash_password", original_hash)
+    assert r.status_code == 204
+    for t in threads:
+        t.join(timeout=30)
+        assert not t.is_alive()
+    status, body, c = login_result["value"]
+    # 로그인은 변경 커밋까지 사용자 행 잠금에서 기다린 뒤 바뀐 해시를 보고 401 (세션 미발급)
+    assert status == 401 and body["code"] == "LOGIN_FAILED", body
+    assert not c.cookies.get("session_token")
+    assert changer.get("/api/me").status_code == 200
+    assert _login_status(app, "user_a", new_pw)[0] == 200

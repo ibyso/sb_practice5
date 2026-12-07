@@ -44,7 +44,7 @@ flowchart LR
 | 구성 요소 | 주소·기술 | 역할 |
 |---|---|---|
 | 브라우저 | `http://localhost:5173` | 화면 표시. 인증 토큰은 HttpOnly 쿠키로만 보관하고 JavaScript·localStorage·sessionStorage에 두지 않음 |
-| 프런트엔드 | Vite 개발 서버 `:5173`, React·TypeScript·React Router | 화면·라우트·네비게이션(`menus` 기반). `api/client.ts`가 모든 요청에 `credentials: "include"`, 변경 요청에 `X-CSRF-Token`을 붙이고, 401 `TOKEN_EXPIRED`이면 refresh(single-flight) 후 1회 재시도. API 주소 `VITE_API_BASE`(기본 `http://localhost:8000`) |
+| 프런트엔드 | Vite 개발 서버 `:5173`, React·TypeScript·React Router | 화면·라우트·네비게이션(`menus` 기반). `api/client.ts`가 모든 요청에 `credentials: "include"`, 변경 요청에 `X-CSRF-Token`을 붙이고, 401 `TOKEN_EXPIRED`·`AUTH_REQUIRED`이면 refresh(single-flight) 후 원 요청 1회 재시도, refresh 실패 시 `/login`. API 주소 `VITE_API_BASE`(기본 `http://localhost:8000`) |
 | 백엔드 | FastAPI `:8000`(uvicorn), Pydantic v2, SQLAlchemy 2, PyMySQL, Alembic | REST API(`/api/...`). 쿠키 인증, CSRF·Origin 검사, 메뉴·기능 권한 검사, 업무 처리, 공통 오류 형식 |
 | DB | 로컬 MariaDB 11.8 | 앱 DB `bike_reloc`, 테스트 DB `bike_reloc_test`. 스키마는 Alembic(`0001`~`0006`), 계정·DB는 `tools/db_init.sql`로 사용자가 생성 |
 | 업로드 저장소 | `UPLOAD_DIR`(기본 `storage/uploads`, 상대 경로면 `backend/` 기준) | 결과 업로드 파일 `<UPLOAD_DIR>/results/<업로드 ID>.xlsx`. 원래 파일명은 DB에만 저장. `backend/storage/`는 Git 제외 |
@@ -75,7 +75,7 @@ sequenceDiagram
     F->>DB: 업무 처리 + 변경 기록(같은 트랜잭션)
     F-->>U: 200 / 오류 {code, message, field, errors, trace_id}
     Note over U,F: 8시간 뒤 ACCESS 만료
-    U->>F: GET /api/... → 401 TOKEN_EXPIRED
+    U->>F: GET /api/... → 401 TOKEN_EXPIRED 또는 AUTH_REQUIRED(만료 쿠키를 브라우저가 지운 경우)
     U->>F: POST /api/auth/refresh (refresh_token 쿠키)
     F->>DB: REFRESH used_at 기록 · 기존 ACCESS 폐기 · 새 토큰 발급
     F-->>U: 200 + 두 쿠키 재발급 → 원 요청 1회 재시도

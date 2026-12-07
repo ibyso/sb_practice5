@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from app.api.paging import PageParams, page_params
@@ -120,6 +121,23 @@ def _log(db: Session, actor: User, action: str, **kwargs) -> None:
     db.add(PermissionChangeLog(actor_user_id=actor.id, action=action, created_at=now_kst(), **kwargs))
 
 
+def _is_duplicate_key(exc: IntegrityError) -> bool:
+    args = getattr(getattr(exc, "orig", None), "args", None) or ()
+    return bool(args) and args[0] == 1062
+
+
+def _commit_change(db: Session) -> None:
+    """권한 부여·회수 커밋. 같은 부여가 동시에 들어와 PK 중복(1062)이 나면 409 CONFLICT 로 바꾼다.
+    롤백하므로 실패한 요청의 변경 기록(permission_change_logs)은 남지 않는다. 그 밖의 무결성 오류는 그대로 올린다."""
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if _is_duplicate_key(exc):
+            raise AppError(409, "CONFLICT", "다른 변경과 동시에 처리되었습니다. 잠시 후 다시 시도하세요.") from None
+        raise
+
+
 @router.put("/permissions/menu-access", response_model=MatrixMenu)
 def put_menu_access(body: MenuAccessUpdate, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)):
     actor = ctx.user
@@ -138,7 +156,7 @@ def put_menu_access(body: MenuAccessUpdate, ctx: AuthContext = Depends(UPDATE), 
         db.delete(current)
         _log(db, actor, "REVOKE_MENU", target_role_code=body.role_code, menu_code=body.menu_code,
              before_value="true", after_value="false")
-    db.commit()
+    _commit_change(db)
     return _matrix_rows(db, actor, body.role_code, only_menu=body.menu_code)[0]
 
 
@@ -162,7 +180,7 @@ def put_function(body: FunctionGrantUpdate, ctx: AuthContext = Depends(UPDATE), 
     elif not body.granted and current is not None:
         db.delete(current)
         _log(db, actor, "REVOKE_FUNCTION", before_value="true", after_value="false", **common)
-    db.commit()
+    _commit_change(db)
     return _matrix_rows(db, actor, body.role_code, only_menu=body.menu_code)[0]
 
 

@@ -506,3 +506,153 @@ def test_delegations_active_param_strict(login, users):
     for bad in ("1", "yes", "True", "on"):
         r = sup.get(DELEG, params={"active": bad})
         assert r.status_code == 400 and code_of(r) == "VALIDATION_ERROR" and r.json()["field"] == "active"
+
+
+# ---- 동시 부여·회수 경합 (ROADMAP 9.3, 독립 QA 6번) ----
+def _race_after_get(monkeypatch, model, competitor, *, want_none: bool):
+    """처리기의 db.get(model, …) 확인 직후 한 번만 competitor() 를 끼워 넣어 다른 요청이 먼저 커밋하게 한다."""
+    from sqlalchemy.orm import Session
+
+    orig = Session.get
+    state = {"fired": False, "response": None}
+
+    def patched(self, entity, ident, *args, **kwargs):
+        result = orig(self, entity, ident, *args, **kwargs)
+        if entity is model and (result is None) == want_none and not state["fired"]:
+            state["fired"] = True
+            state["response"] = competitor()
+        return result
+
+    monkeypatch.setattr(Session, "get", patched)
+    return state
+
+
+def _perm_logs(engine, action, role, menu, function=None):
+    stmt = ("SELECT COUNT(*) FROM permission_change_logs WHERE action=:a AND target_role_code=:r "
+            "AND menu_code=:m AND " + ("function_code IS NULL" if function is None else "function_code=:f"))
+    return sql(engine, stmt, a=action, r=role, m=menu, f=function).scalar_one()
+
+
+# 경합 대상: (경로, 모델 이름, 요청 본문, 대상 테이블, 키 조건, 기록 action, 기록 function_code)
+_RACE_CASES = {
+    "menu-access": (
+        MA, "RoleMenuAccess", {"role_code": "USER", "menu_code": "DASHBOARD"},
+        "role_menu_access", "role_code='USER' AND menu_code='DASHBOARD'", "MENU", None,
+    ),
+    "function": (
+        FN, "RoleFunctionGrant", {"role_code": "USER", "menu_code": "STATIONS", "function_code": "create"},
+        "role_function_grants", "role_code='USER' AND menu_code='STATIONS' AND function_code='create'",
+        "FUNCTION", "create",
+    ),
+}
+
+
+def _waiting_competitor(engine, table, body, actor_id, action):
+    """다른 트랜잭션이 같은 행을 INSERT 해 두고(미커밋) 잠시 뒤 커밋한다. 그 사이 처리기의 INSERT 는
+    같은 키의 잠금을 기다리다가 상대 커밋 뒤 중복 키 오류를 받는다(진짜 동시 INSERT 경합)."""
+    import threading
+
+    from sqlalchemy import text
+
+    conn = engine.connect()
+    trans = conn.begin()
+    cols = ", ".join(body) + ", granted_by, granted_at"
+    vals = ", ".join(f":{k}" for k in body) + ", :actor, NOW()"
+    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({vals})"), {**body, "actor": actor_id})
+    conn.execute(
+        text("INSERT INTO permission_change_logs (actor_user_id, action, target_role_code, menu_code, "
+             "function_code, before_value, after_value, created_at) VALUES (:actor, :action, :role, :menu, "
+             ":fn, 'false', 'true', NOW())"),
+        {"actor": actor_id, "action": action, "role": body["role_code"], "menu": body["menu_code"],
+         "fn": body.get("function_code")},
+    )
+
+    def _commit():
+        trans.commit()
+        conn.close()
+
+    timer = threading.Timer(0.5, _commit)
+    timer.start()
+    return timer
+
+
+@pytest.fixture(params=["snapshot_on", "snapshot_off"])
+def snapshot_isolation(request, engine):
+    """MariaDB innodb_snapshot_isolation 켬/끔.
+    켬(11.8 기본·프로젝트 환경): 스냅샷 뒤 커밋된 같은 키에 INSERT 하면 1020 → 공통 처리기 409.
+    끔(11.6 이전 버전·설정을 끈 서버): 같은 경합이 PK 중복 1062(IntegrityError) 가 된다 → 처리기에서 409."""
+    if request.param == "snapshot_on":
+        yield request.param
+        return
+    from sqlalchemy import event
+
+    def _off(dbapi_conn, _record, _proxy):
+        cur = dbapi_conn.cursor()
+        try:
+            cur.execute("SET SESSION innodb_snapshot_isolation = OFF")
+        finally:
+            cur.close()
+
+    engine.dispose()
+    event.listen(engine, "checkout", _off)
+    try:
+        assert sql(engine, "SELECT @@SESSION.innodb_snapshot_isolation").scalar_one() == 0
+        yield request.param
+    finally:
+        event.remove(engine, "checkout", _off)
+        engine.dispose()  # 설정을 끈 연결을 풀에서 버려 다음 테스트에 남기지 않는다
+
+
+@pytest.mark.parametrize("mode", ["committed", "waiting"])
+@pytest.mark.parametrize("case", list(_RACE_CASES))
+def test_concurrent_grant_one_ok_other_409(login, users, engine, monkeypatch, snapshot_isolation, case, mode):
+    """같은 (역할, 메뉴[, 기능]) 부여 두 건이 경합하면 하나는 성공, 다른 하나는 409 CONFLICT(500 아님).
+    committed: 상대 요청(API)이 확인 직후 먼저 커밋 / waiting: 상대 INSERT 가 미커밋 상태에서 경합."""
+    import app.models as models
+
+    path, model_name, key, table, cond, kind, fn = _RACE_CASES[case]
+    action = f"GRANT_{kind}"
+    sql(engine, f"DELETE FROM {table} WHERE {cond}")
+    first, second = login("sup_a"), login("sup_a")
+    body = {**key, "granted": True}
+    if mode == "committed":
+        competitor = lambda: second.put(path, json=body)  # noqa: E731
+    else:
+        competitor = lambda: _waiting_competitor(engine, table, key, users["sup_a"], action)  # noqa: E731
+    state = _race_after_get(monkeypatch, getattr(models, model_name), competitor, want_none=True)
+    r = first.put(path, json=body)
+    assert state["fired"]
+    if mode == "committed":
+        assert state["response"].status_code == 200
+    else:
+        state["response"].join(5)
+    assert r.status_code == 409 and code_of(r) == "CONFLICT", r.text
+    assert set(r.json()) == {"code", "message", "trace_id"}
+    # 실패한 요청은 변경 기록을 남기지 않는다(먼저 성공한 1건만)
+    assert _perm_logs(engine, action, "USER", key["menu_code"], fn) == 1
+    assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 1
+    # 재시도하면 이미 부여된 상태라 변화 없이 200, 기록도 늘지 않는다
+    monkeypatch.undo()
+    r = first.put(path, json=body)
+    assert r.status_code == 200
+    assert _perm_logs(engine, action, "USER", key["menu_code"], fn) == 1
+
+
+@pytest.mark.parametrize("case", list(_RACE_CASES))
+def test_concurrent_revoke_one_ok_other_409(login, users, engine, monkeypatch, case):
+    """같은 회수 두 건: 둘 다 행을 읽은 뒤 상대가 먼저 삭제·커밋하면 나중 요청의 DELETE 는
+    스냅샷 충돌(1020)로 공통 처리기가 409 CONFLICT 로 바꾼다. 중복 REVOKE 기록이 남지 않는다."""
+    import app.models as models
+
+    path, model_name, key, table, cond, kind, fn = _RACE_CASES[case]
+    action = f"REVOKE_{kind}"
+    assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 1
+    first, second = login("sup_a"), login("sup_a")
+    body = {**key, "granted": False}
+    state = _race_after_get(monkeypatch, getattr(models, model_name), lambda: second.put(path, json=body),
+                            want_none=False)
+    r = first.put(path, json=body)
+    assert state["fired"] and state["response"].status_code == 200
+    assert r.status_code == 409 and code_of(r) == "CONFLICT", r.text
+    assert _perm_logs(engine, action, "USER", key["menu_code"], fn) == 1
+    assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 0

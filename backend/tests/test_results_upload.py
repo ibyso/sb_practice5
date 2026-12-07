@@ -814,3 +814,110 @@ def test_blank_rows_skipped_and_row_numbers_kept(mid, stations):
     assert p["row_count"] == 5 and p["status"] == "INVALID"
     assert [(e["row"], e["column"], e["code"]) for e in p["errors"]] == [(5, "checkout_count", "INVALID_INTEGER")]
     assert [r["row_no"] for r in p["preview_rows"]] == [2, 3, 5, 6, 7]
+
+
+# ================================================================ 9.4 결과 키 DB 정렬 기준·긴 정수(QA 7·8)
+def _rows_xlsx(changes: list[dict]) -> bytes:
+    """실제 CSV 첫 행을 바탕으로 행마다 값을 바꿔 xlsx 를 만든다(정수 열은 숫자 셀)."""
+    from openpyxl import Workbook
+
+    header, data = make_xlsx.read_csv(SRC, 1)
+    base = dict(data[0])
+    for col in make_xlsx.INT_COLUMNS:
+        base[col] = int(base[col])
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "result"
+    ws.append(header)
+    for change in changes:
+        row = {**base, **change}
+        ws.append([row[c] for c in header])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _codes(p: dict) -> list[tuple]:
+    return [(e["row"], e["column"], e["code"]) for e in p["errors"]]
+
+
+def test_station_id_collation_matches_unique_key(engine, db, monkeypatch):
+    """판정에 쓰는 정렬 규칙이 실제 고유 키 열(station_hourly.station_id)의 정렬 규칙과 같고,
+    비교 키는 묶음 질의(KEY_BATCH)를 나눠도 ID 별로 바르게 대응한다."""
+    from app.services import results as svc
+
+    got = sql(engine, "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
+                      "AND TABLE_NAME='station_hourly' AND COLUMN_NAME='station_id'").scalar()
+    assert got == svc.STATION_ID_COLLATION
+    monkeypatch.setattr(svc, "KEY_BATCH", 2)
+    keys = svc.station_id_keys(db, {"ST-A", "st-a", "ST-B", "00102", "００１０２"})
+    assert len(keys) == 5
+    assert keys["ST-A"] == keys["st-a"] and keys["00102"] == keys["００１０２"]
+    assert len({keys["ST-A"], keys["ST-B"], keys["00102"]}) == 3
+    assert svc.station_id_keys(db, set()) == {}
+
+
+def test_duplicate_key_case_only_raw_empty(mid, users, engine):
+    """원본 대여소가 비어 있어도 대소문자만 다른 대여소 ID 두 행(같은 시간)은 DUPLICATE_KEY(반영 시 1062 가 아님)."""
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "ST-A"}, {"station_id": "st-a"}]))
+    assert p["status"] == "INVALID" and p["can_apply"] is False
+    assert _codes(p) == [(3, "station_id", "DUPLICATE_KEY")]
+    assert p["errors"][0]["message"] == "2행과 결과 키가 중복됩니다."
+    assert count(engine, "station_hourly") == 0
+
+
+def test_duplicate_key_case_only_with_raw_stations(mid, stations, engine):
+    """원본 대여소가 있을 때: 첫 행은 STATION_NOT_FOUND, 둘째 행은 DUPLICATE_KEY(한 셀 첫 오류)."""
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "ST-A"}, {"station_id": "st-a"}]))
+    assert p["status"] == "INVALID"
+    assert _codes(p) == [(2, "station_id", "STATION_NOT_FOUND"), (3, "station_id", "DUPLICATE_KEY")]
+    # 원본에 있는 ID 와 DB 정렬상 같은 전각 숫자 ID → 둘째 행 DUPLICATE_KEY
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "00102"}, {"station_id": "００１０２"}]))
+    assert _codes(p) == [(3, "station_id", "DUPLICATE_KEY")]
+
+
+def test_station_attr_conflict_case_only(mid, users):
+    """대소문자만 다른 대여소 ID 는 같은 대여소로 보고 속성 충돌을 판정한다. 저장 값은 원문 유지."""
+    rows = [{"station_id": "ST-A", "hour_start": "2026-06-01 07:00:00", "capacity": 10},
+            {"station_id": "st-a", "hour_start": "2026-06-01 08:00:00", "capacity": 11}]
+    p = preview_ok(mid, _rows_xlsx(rows))
+    assert _codes(p) == [(3, "capacity", "STATION_ATTR_CONFLICT")]
+    # 서로 다른 ID 는 그대로 VALID, 미리보기 표시는 원문
+    rows[1]["station_id"] = "ST-B"
+    p = preview_ok(mid, _rows_xlsx(rows))
+    assert p["status"] == "VALID"
+    assert [r["station_id"] for r in p["preview_rows"]] == ["ST-A", "ST-B"]
+
+
+def test_revalidate_uses_db_collation(mid, users, engine, upload_dir):
+    """반영 재검증도 같은 기준: 저장 파일이 대소문자 중복으로 바뀌면 400 UPLOAD_INVALID(DUPLICATE_KEY)."""
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "ST-A"}, {"station_id": "ST-B"}]))
+    assert p["status"] == "VALID"
+    (upload_dir / f"{p['upload_id']}.xlsx").write_bytes(_rows_xlsx([{"station_id": "ST-A"}, {"station_id": "st-a"}]))
+    r = apply(mid, p["upload_id"])
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["code"] == "UPLOAD_INVALID" and body["errors"][0]["code"] == "DUPLICATE_KEY"
+    assert count(engine, "station_hourly") == 0
+
+
+def test_long_integer_text_is_invalid_integer(mid, stations):
+    """5,000자리 정수 문자열 셀은 500 이 아니라 INVALID_INTEGER 행 오류(201)."""
+    from app.services.result_file import REQUIRED_COLUMNS, validate_rows
+
+    base = {"period_start": "2026-06-01 07:00:00", "period_end": "2026-06-01 10:00:00", "region_id": "마포구",
+            "region_name": "마포구", "station_id": "00102", "station_name": "가", "hour_start": "2026-06-01 07:00:00",
+            "checkout_count": 3, "return_count": 1, "net_outflow_count": 2, "capacity": 10}
+    for value in ("1" * 5000, "-" + "9" * 5000, "1" * 11, "-2147483649"):
+        parsed = validate_rows(REQUIRED_COLUMNS, [(2, {**base, "capacity": value})], None)
+        assert [(e.column, e.code, e.message) for e in parsed.errors] == [
+            ("capacity", "INVALID_INTEGER", "거치 용량 값이 허용 범위를 벗어났습니다.")], value
+    # 앞자리 0 은 기존과 같이 값으로 본다(경계값 포함)
+    for value, expect in (("0" * 5000 + "10", []), ("2147483647", []), ("-2147483648", ["NOT_POSITIVE"])):
+        parsed = validate_rows(REQUIRED_COLUMNS, [(2, {**base, "capacity": value})], None)
+        assert [e.code for e in parsed.errors] == expect, value
+
+    r = post_upload(mid, _rows_xlsx([{"checkout_count": "1" * 5000}]))
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["status"] == "INVALID" and _codes(p) == [(2, "checkout_count", "INVALID_INTEGER")]

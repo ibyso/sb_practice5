@@ -61,9 +61,19 @@ def _issue_tokens(db: Session, session: AuthSession) -> IssuedTokens:
 def login(db: Session, login_id: str, password: str) -> tuple[User, IssuedTokens]:
     normalized = login_id.strip().lower()
     user = db.execute(select(User).where(User.login_id == normalized)).scalar_one_or_none()
-    ok = verify_password(password, user.password_hash if user else None)
+    verified_hash = user.password_hash if user else None
+    ok = verify_password(password, verified_hash)
     # 사용자 없음·비밀번호 불일치·비활성 계정은 같은 오류(계정 상태 비공개)
     if user is None or not ok or user.status != STATUS_ACTIVE:
+        raise login_failed()
+    # 비밀번호 변경(api/me.change_password)과 같은 사용자 행 잠금으로 직렬화한다.
+    # 느린 비밀번호 검증은 잠금 밖에서 하고, 잠근 뒤 검증에 쓴 해시·상태가 그대로인지 다시 확인한다.
+    begin_locking(db)  # 사용자 조회 스냅샷 종료(1020 방지)
+    user = db.execute(
+        select(User).where(User.id == user.id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if user is None or user.password_hash != verified_hash or user.status != STATUS_ACTIVE:
+        db.rollback()
         raise login_failed()
     now = now_kst()
     session = AuthSession(

@@ -1,9 +1,9 @@
 """점검 요청 API (docs/06_results.md 7.2절): 등록, 내 요청, 관리자 조회·상태 변경."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, status
-from pydantic import Field
+from pydantic import Field, StrictInt
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -30,9 +30,10 @@ class RequestCreate(StrictInput):
 
 class StatusChange(StrictInput):
     status: Literal["RECEIVED", "IN_REVIEW", "DONE", "ON_HOLD"]
-    version: int = Field(ge=1)
+    # 정수만 허용(true·"2"·1.0 의 조용한 변환 금지, docs/00_common.md)
+    version: Annotated[StrictInt, Field(ge=1)]
     reason: str | None = Field(default=None, max_length=svc.REASON_MAX)
-    relocation_qty: int | None = Field(default=None, ge=0, le=999)
+    relocation_qty: Annotated[StrictInt, Field(ge=0, le=999)] | None = None
 
 
 def _check_status(value: str | None) -> None:

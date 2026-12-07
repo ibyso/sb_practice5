@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,9 @@ ERROR_STORE_LIMIT = 10_000
 PREVIEW_ERROR_LIMIT = 100
 APPLY_ERROR_LIMIT = 20
 INSERT_BATCH = 1_000
+KEY_BATCH = 500  # 대여소 ID 비교 키 질의 1회당 ID 수
+# station_hourly.station_id(결과 키 uq_station_hourly_key 의 열) 정렬 규칙. 마이그레이션 0006 TABLE_OPTS 와 같다.
+STATION_ID_COLLATION = "utf8mb4_unicode_ci"
 EXPIRE_AFTER = timedelta(hours=24)
 
 # 업로드 상태(1.5)
@@ -104,6 +107,27 @@ def raw_station_ids(db: Session) -> set[str] | None:
         return None
     ids = set(db.execute(select(RawStation.station_id).where(RawStation.import_file_id == f.id)).scalars())
     return ids or None
+
+
+def station_id_keys(db: Session, ids: set[str]) -> dict[str, bytes]:
+    """대여소 ID → DB 정렬 규칙 비교 키(WEIGHT_STRING). 키가 같으면 고유 키(uq_station_hourly_key)에서 같은 값이다.
+
+    Python lower()·casefold() 근사 대신 DB 가 계산한 값을 쓴다(대소문자·전각·악센트 등 DB 판정과 동일).
+    서로 다른 ID 만 KEY_BATCH 개씩 묶어 질의한다. 읽기 전용 SELECT 이며 값은 바꾸지 않는다.
+    """
+    ordered = sorted(ids)
+    keys: dict[str, bytes] = {}
+    for start in range(0, len(ordered), KEY_BATCH):
+        chunk = ordered[start : start + KEY_BATCH]
+        sql = " UNION ALL ".join(
+            f"SELECT {i} AS i, WEIGHT_STRING(CONVERT(:p{i} USING utf8mb4) COLLATE {STATION_ID_COLLATION}) AS k"
+            for i in range(len(chunk))
+        )
+        for i, key in db.execute(text(sql), {f"p{i}": v for i, v in enumerate(chunk)}):
+            keys[chunk[int(i)]] = bytes(key)
+    if len(keys) != len(ordered):  # 모든 ID 의 키가 있어야 판정할 수 있다
+        raise RuntimeError("대여소 ID 비교 키 계산 결과가 부족합니다.")
+    return keys
 
 
 def active_for(db: Session, period_start: datetime | None, period_end: datetime | None) -> ResultActive | None:
@@ -297,7 +321,7 @@ def create_preview(db: Session, user: User, file_name: str, content: bytes) -> P
     # 4·5: 파일 수준 검사(실패 시 기록·파일 삭제 후 400) → 행 검증
     raw_ids = raw_station_ids(db)
     try:
-        parsed = parse_file(final, raw_ids)
+        parsed = parse_file(final, raw_ids, station_keys=lambda ids: station_id_keys(db, ids))
     except FileLevelError as exc:
         _remove(final)
         db.delete(upload)
@@ -377,7 +401,7 @@ def _revalidate(db: Session, upload: ResultUpload) -> ParsedFile:
         errors = [RowError(None, None, "FILE_UNREADABLE", "저장된 파일을 찾을 수 없습니다. 다시 업로드하세요.")]
         return ParsedFile(row_count=upload.row_count, period_start=None, period_end=None, errors=errors)
     try:
-        parsed = parse_file(path, raw_ids)
+        parsed = parse_file(path, raw_ids, station_keys=lambda ids: station_id_keys(db, ids))
     except FileLevelError as exc:
         errors = [RowError(None, None, exc.code, exc.message)]
         for item in exc.errors or []:

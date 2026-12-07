@@ -5,7 +5,7 @@
 ## 1. 기술·구조
 
 - React 18+ / Vite / TypeScript / React Router / Recharts(대기 화면용, 지금은 설치만 해도 됨). 상태관리 라이브러리는 쓰지 않고 Context로 인증 상태 관리.
-- `src/api/client.ts`: `fetch` 래퍼. `credentials:"include"`, 변경 메서드에 `X-CSRF-Token`, 401 `TOKEN_EXPIRED` → single-flight refresh → 1회 재시도(01_auth 9절). 오류는 `ApiError {status, code, message, field, errors, row}`로 throw. 네트워크 실패는 status 0.
+- `src/api/client.ts`: `fetch` 래퍼. `credentials:"include"`, 변경 메서드에 `X-CSRF-Token`, 401 `TOKEN_EXPIRED`/`AUTH_REQUIRED` → single-flight refresh → 1회 재시도, refresh 실패 시 세션 만료 처리 후 `/login`(01_auth 9절). 오류는 `ApiError {status, code, message, field, errors, row}`로 throw. 네트워크 실패는 status 0.
 - API 기본 주소 `import.meta.env.VITE_API_BASE ?? "http://localhost:8000"`.
 
 ## 2. 스타일 (요구사항 6절)
@@ -47,10 +47,10 @@
 
 ## 5. 계약 보완 (2026-12-04, 앞 절보다 우선)
 
-- 계약 외 클라이언트 처리 승인: 401 `AUTH_REQUIRED` → 세션 만료 처리 후 `/login`, 403 `CSRF_INVALID` → CSRF 재발급 후 1회 재시도.
+- 계약 외 클라이언트 처리 승인: 401 `AUTH_REQUIRED` → refresh 1회 시도 후 성공하면 원 요청 1회 재시도, refresh 실패 시 세션 만료 처리 후 `/login`(2026-12-07 9.1 갱신, 01_auth 9절. 그 전에는 곧바로 세션 만료 처리), 403 `CSRF_INVALID` → CSRF 재발급 후 1회 재시도.
 - 위임 등록의 받는 사람 선택은 `GET /api/admin/delegations/candidates` 사용(02_permissions 9절). 회원 목록 API로 대체하지 않음.
 - 권한 매트릭스 역할 선택에서 SUPER_ADMIN 제외(변경 불가이므로).
 
 ## 6. 계약 보완 (2026-12-04, 앞 절보다 우선)
 
-- refresh 경합 보정: 동시 요청 중 하나가 refresh 회전 직후 옛 ACCESS로 도착해 401 `AUTH_REQUIRED`를 받으면, 진행 중인 refresh가 있거나 그 사이 인증 세대(login·refresh 성공 횟수)가 바뀐 경우 세션 만료로 처리하지 않고 새 쿠키로 1회 재시도합니다. API·DTO 변경 없음(2.5 실서버 연동에서 재현·수정).
+- refresh 경합 보정: 동시 요청 중 하나가 refresh 회전 직후 옛 ACCESS로 도착해 401 `AUTH_REQUIRED`를 받으면, 진행 중인 refresh가 있으면 그것을 기다리고, 그 사이 인증 세대(login·refresh 성공 횟수)가 바뀌었으면 새 refresh 없이 새 쿠키로 1회 재시도합니다(이미 회전된 REFRESH 재사용으로 세션이 폐기되는 것을 막음). 둘 다 아니면 5절대로 refresh 1회 후 재시도합니다(2026-12-07 9.1 갱신). API·DTO 변경 없음(2.5 실서버 연동에서 재현·수정).

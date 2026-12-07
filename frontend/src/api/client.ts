@@ -1,7 +1,7 @@
 // fetch 래퍼 (docs/05_frontend.md 1절, docs/01_auth.md 9절)
 // - 모든 요청에 credentials: "include"
 // - 변경 메서드(POST/PUT/PATCH/DELETE)에 X-CSRF-Token (signup·login·refresh 제외)
-// - 401 TOKEN_EXPIRED → single-flight refresh → 원 요청 1회 재시도
+// - 401 TOKEN_EXPIRED·AUTH_REQUIRED → single-flight refresh → 원 요청 1회 재시도
 // - refresh 실패 → 등록된 세션 만료 처리기 호출(상태 초기화 + /login 이동)
 // - 오류는 ApiError 로 throw, 네트워크 실패는 status 0
 // - api.upload(FormData)·api.download(Blob + 파일명) 도 같은 request 경로를 씁니다(docs/06 9.1)
@@ -56,7 +56,7 @@ export interface RequestOptions {
   formData?: FormData;
   /** 'blob' 이면 성공 응답을 DownloadResult 로 돌려줍니다(실패 응답은 JSON 오류 → ApiError). */
   responseType?: 'json' | 'blob';
-  /** true면 401 TOKEN_EXPIRED 자동 refresh·세션 만료 처리를 하지 않음 (앱 시작 me 조회 등) */
+  /** true면 401 TOKEN_EXPIRED·AUTH_REQUIRED 자동 refresh·세션 만료 처리를 하지 않음 (앱 시작 me 조회 등) */
   noAuthRecovery?: boolean;
 }
 
@@ -263,11 +263,14 @@ export async function request<T>(method: Method, path: string, opts: RequestOpti
   } catch (e) {
     if (!isApiError(e) || opts.noAuthRecovery || AUTH_ENTRY.has(path)) throw e;
 
-    // 동시 요청 경합: 이 요청이 옛 ACCESS 쿠키로 나간 사이 다른 요청의 refresh 가 옛 ACCESS 를 폐기하면
-    // 서버는 TOKEN_EXPIRED 대신 AUTH_REQUIRED 를 돌려줍니다. 진행 중이거나 이미 끝난 refresh 가 있으면
-    // 세션 만료로 보지 않고 새 쿠키로 1회 재시도합니다.
-    const rotated = refreshPromise !== null || authGeneration !== startGeneration;
-    if (e.status === 401 && (e.code === 'TOKEN_EXPIRED' || (e.code === 'AUTH_REQUIRED' && rotated))) {
+    // 401 TOKEN_EXPIRED·AUTH_REQUIRED 는 모두 refresh 1회 → 원 요청 1회 재시도로 회복을 시도합니다(01_auth 9절).
+    // - AUTH_REQUIRED: ACCESS 쿠키 Max-Age 가 서버 만료와 같아 만료 시 브라우저가 쿠키를 먼저 지우면
+    //   서버는 TOKEN_EXPIRED 대신 AUTH_REQUIRED 를 돌려줍니다. REFRESH 가 유효하면 여기서 연장됩니다.
+    //   로그아웃·비활성화·세션 폐기라면 refresh 도 401 이므로 아래 catch 에서 세션 만료 처리됩니다.
+    // - 동시 요청 경합: 이 요청이 옛 ACCESS 로 나간 사이 다른 요청의 refresh 가 옛 ACCESS 를 폐기했다면
+    //   진행 중인 refresh 를 기다리거나(이미 끝났으면) 새 refresh 없이 새 쿠키로 1회 재시도합니다.
+    //   이미 회전된 REFRESH 로 다시 refresh 하지 않아야 재사용 감지(세션 전체 폐기)를 피합니다.
+    if (e.status === 401 && (e.code === 'TOKEN_EXPIRED' || e.code === 'AUTH_REQUIRED')) {
       try {
         if (refreshPromise) await refreshPromise;
         else if (authGeneration === startGeneration) await refreshSession();
@@ -285,7 +288,7 @@ export async function request<T>(method: Method, path: string, opts: RequestOpti
     }
 
     if (e.status === 401) {
-      // AUTH_REQUIRED·SESSION_EXPIRED 등: 인증 상실로 보고 로그인 화면으로 보냅니다.
+      // 그 밖의 401(SESSION_EXPIRED 등): 인증 상실로 보고 로그인 화면으로 보냅니다.
       notifySessionExpired();
       throw e;
     }

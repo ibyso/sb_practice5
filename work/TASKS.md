@@ -60,13 +60,13 @@
 
 | ID | QA# | 작업 | 담당 | 상태 | 비고 |
 |---|---|---|---|---|---|
-| T5-1 | 1 | ACCESS 쿠키 만료(브라우저가 쿠키 삭제 → `AUTH_REQUIRED`) 시 열린 화면에서 refresh로 연장 | frontend-dev | ⬜ | 방식 A 확정(프런트 refresh 확장, 2026-12-07) |
-| T5-2 | 3 | 로그인·비밀번호 변경 경합 시 예전 비밀번호 세션 잔존 방지 | backend-dev | ⬜ | `services/auth.py` login, `api/me.py` change_password |
-| T5-3 | 6 | 권한 동시 부여 1062 → 500 대신 409 `CONFLICT` | backend-dev | ⬜ | `api/admin_permissions.py` 국소 처리(공통 처리기 미변경) |
-| T5-4 | 7·8 | 결과 미리보기: 대여소 키 중복을 DB 정렬 규칙과 같게 판정, 긴 정수 문자열 → `INVALID_INTEGER` | backend-dev | ⬜ | `services/result_file.py`(+필요 시 `services/results.py`) |
-| T5-5 | 10 | `load_raw.py` 동시 실행 시 같은 종류 적재본 중복 커밋 방지 | backend-dev | ⬜ | 스키마 변경 없이(MariaDB 이름 잠금 등) |
-| T5-6 | 11 | 상태 변경 API `version`·`relocation_qty` 불리언·문자열·실수 조용한 변환 거부 | backend-dev | ⬜ | `api/requests.py` StatusChange |
-| T5-7 | - | T5-1~T5-6 통합 검증(전체 pytest·`tools/qa/` 회귀) | qa-verifier | ⬜ | 모든 수정 완료 후 |
+| T5-1 | 1 | ACCESS 쿠키 만료(브라우저가 쿠키 삭제 → `AUTH_REQUIRED`) 시 열린 화면에서 refresh로 연장 | frontend-dev | ✅ | 방식 A 확정(프런트 refresh 확장, 2026-12-07) |
+| T5-2 | 3 | 로그인·비밀번호 변경 경합 시 예전 비밀번호 세션 잔존 방지 | backend-dev | ✅ | `services/auth.py` login, `api/me.py` change_password |
+| T5-3 | 6 | 권한 동시 부여 1062 → 500 대신 409 `CONFLICT` | backend-dev | ✅ | `api/admin_permissions.py` 국소 처리(공통 처리기 미변경) |
+| T5-4 | 7·8 | 결과 미리보기: 대여소 키 중복을 DB 정렬 규칙과 같게 판정, 긴 정수 문자열 → `INVALID_INTEGER` | backend-dev | ✅ | `services/result_file.py`(+필요 시 `services/results.py`) |
+| T5-5 | 10 | `load_raw.py` 동시 실행 시 같은 종류 적재본 중복 커밋 방지 | backend-dev | ✅ | 스키마 변경 없이(MariaDB 이름 잠금 등) |
+| T5-6 | 11 | 상태 변경 API `version`·`relocation_qty` 불리언·문자열·실수 조용한 변환 거부 | backend-dev | ✅ | `api/requests.py` StatusChange |
+| T5-7 | - | T5-1~T5-6 통합 검증(전체 pytest·`tools/qa/` 회귀) | qa-verifier | ✅ | 모든 수정 완료 후 |
 
 ### 보류·기록만 (수정 태스크 없음)
 

@@ -9,6 +9,8 @@
   --replace 면 해당 종류의 기존 행·파일 기록을 지우고 다시 적재.
 - 한 파일 = 한 트랜잭션, 1,000행 단위 bulk insert. DB 주소는 루트 .env 의 DATABASE_URL (출력하지 않음).
   --use-test-db 를 주면 TEST_DATABASE_URL 의 테스트 DB 에 적재한다(개발 DB 와 같은 DB 면 거부).
+- 같은 종류의 동시 적재는 종류별 이름 잠금(GET_LOCK)으로 직렬화한다. LOCK_TIMEOUT_SECONDS 안에 잠금을 얻지 못하면
+  그 파일은 적재하지 않고 [실패](종료 코드 1).
 - 테스트·다른 DB 적재는 load_all(engine, data_dir, replace) / load_file(engine, spec, path, replace) 를 직접 호출한다.
 """
 
@@ -29,7 +31,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from sqlalchemy import Connection, Engine, delete, insert, make_url, select  # noqa: E402
+from sqlalchemy import Connection, Engine, delete, insert, make_url, select, text  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 
 from app.core.datetime_kst import now_kst, parse_kst  # noqa: E402
@@ -37,6 +39,9 @@ from app.models import RawBikeCheckout, RawBikeReturn, RawImportFile, RawStation
 
 BATCH_SIZE = 1000
 MAX_ERRORS = 20
+# 같은 종류 동시 적재 시 잠금 대기 상한(초). 원본 한 파일 적재(최대 25,000행)는 수 초 안에 끝나므로
+# 정상적인 동시 실행은 기다렸다가 기존 규칙(건너뜀·거부·교체)대로 처리되고, 그보다 오래 막히면 [실패]로 알린다.
+LOCK_TIMEOUT_SECONDS = 60
 
 STATION_HEADER = ["station_id", "station_name", "region_id", "region_name", "capacity", "latitude", "longitude"]
 EVENT_HEADER = ["event_id", "station_id", "event_at", "event_type", "updated_at"]
@@ -223,6 +228,27 @@ def parse_file(spec: FileSpec, path: Path) -> tuple[list[dict], list[str], int]:
     return rows, errors, error_total
 
 
+def lock_name(engine: Engine, kind: str) -> str:
+    """종류별 이름 잠금. MariaDB 이름 잠금은 서버 전체 범위이므로 DB 이름을 넣어 다른 DB(개발/테스트) 적재와
+    서로 막지 않게 한다. 이름 상한(64자)을 넘으면 DB 이름을 해시로 줄인다."""
+    name = f"load_raw:{engine.url.database}:{kind}"
+    if len(name) > 64:
+        name = f"load_raw:{hashlib.sha256(str(engine.url.database).encode()).hexdigest()[:32]}:{kind}"
+    return name
+
+
+def _release_lock(conn: Connection, name: str) -> None:
+    """같은 접속에서 잠금을 해제한다. 해제에 실패하면 잠금을 쥔 접속이 풀로 돌아가지 않도록 무효화한다
+    (접속이 끊기면 MariaDB 가 그 세션의 이름 잠금을 자동 해제한다)."""
+    try:
+        if conn.in_transaction():
+            conn.rollback()  # 본 트랜잭션은 이미 커밋/롤백됨. 남은 것이 있으면 정리
+        conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": name})
+        conn.commit()
+    except SQLAlchemyError:
+        conn.invalidate()
+
+
 def load_file(engine: Engine, spec: FileSpec, path: Path, replace: bool) -> LoadResult:
     result = LoadResult(kind=spec.kind, file_name=path.name, status="FAILED")
     digest = sha256_of(path)
@@ -231,8 +257,38 @@ def load_file(engine: Engine, spec: FileSpec, path: Path, replace: bool) -> Load
         result.errors, result.error_total = errors, error_total
         return result
 
-    with engine.begin() as conn:  # 한 파일 = 한 트랜잭션
+    # 같은 종류의 '기존 적재본 확인 → 적재 → 커밋'을 종류별 이름 잠금으로 직렬화한다(스키마 변경 없음).
+    # 이름 잠금은 접속(세션) 단위라 획득·해제를 같은 접속에서 하고, 해제 뒤에 접속을 풀로 돌려준다.
+    name = lock_name(engine, spec.kind)
+    with engine.connect() as conn:
         conn: Connection
+        got = conn.execute(
+            text("SELECT GET_LOCK(:name, :timeout)"), {"name": name, "timeout": LOCK_TIMEOUT_SECONDS}
+        ).scalar()
+        conn.commit()  # 잠금 대기 동안 열린 트랜잭션을 닫아, 아래 확인이 잠금 획득 뒤의 최신 커밋을 보게 한다
+        if got != 1:
+            # 0 = 시간 초과, NULL = 오류. 이 파일은 적재하지 않는다.
+            result.errors = [
+                f"다른 적재가 진행 중이라 {LOCK_TIMEOUT_SECONDS}초 안에 {spec.kind} 적재 잠금을 얻지 못했습니다. "
+                "잠시 후 다시 실행하세요."
+            ]
+            result.error_total = 1
+            return result
+        try:
+            loaded = _load_locked(conn, spec, path, replace, digest, rows, result)
+        finally:
+            _release_lock(conn, name)
+    if loaded:
+        result.status = "LOADED"
+        result.row_count = len(rows)
+    return result
+
+
+def _load_locked(
+    conn: Connection, spec: FileSpec, path: Path, replace: bool, digest: str, rows: list[dict], result: LoadResult
+) -> bool:
+    """잠금을 쥔 상태에서 기존 적재본을 확인하고 적재한다. 적재·커밋했으면 True."""
+    with conn.begin():  # 한 파일 = 한 트랜잭션
         existing = conn.execute(
             select(RawImportFile.id, RawImportFile.sha256).where(RawImportFile.file_kind == spec.kind)
         ).all()
@@ -240,10 +296,10 @@ def load_file(engine: Engine, spec: FileSpec, path: Path, replace: bool) -> Load
             if any(sha == digest for _id, sha in existing):
                 result.status = "SKIPPED"
                 result.row_count = len(rows)
-                return result
+                return False
             result.errors = ["같은 종류의 다른 파일이 이미 적재돼 있습니다. 교체하려면 --replace 를 사용하세요."]
             result.error_total = 1
-            return result
+            return False
         if existing:
             ids = [i for i, _sha in existing]
             conn.execute(delete(spec.table).where(spec.table.c.import_file_id.in_(ids)))
@@ -260,9 +316,7 @@ def load_file(engine: Engine, spec: FileSpec, path: Path, replace: bool) -> Load
                 r["import_file_id"] = file_id
                 r["loaded_at"] = loaded_at
             conn.execute(insert(spec.table), batch)
-    result.status = "LOADED"
-    result.row_count = len(rows)
-    return result
+    return True
 
 
 def load_all(engine: Engine, data_dir: Path, replace: bool) -> list[LoadResult]:

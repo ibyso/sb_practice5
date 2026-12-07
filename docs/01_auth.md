@@ -136,7 +136,7 @@ MeResponse     { user: UserProfile, menus: MenuItem[] }          # MenuItem은 0
 
 - 앱 시작: `GET /api/auth/me` → 401 `TOKEN_EXPIRED`/`AUTH_REQUIRED`이면 `POST /api/auth/refresh` 1회 → 성공 시 me 재사용, 실패 시 비로그인 상태.
 - 로그인 직후·refresh 직후 CSRF 토큰이 메모리에 없으면 `GET /api/auth/csrf`.
-- 모든 API 래퍼: 401 `TOKEN_EXPIRED` → refresh(**동시 요청은 하나의 refresh Promise를 공유**, single-flight) → 원 요청 1회 재시도. refresh 실패 → 상태 초기화 후 `/login`으로 이동하며 "세션이 만료되었습니다" 안내.
+- 모든 API 래퍼: 401 `TOKEN_EXPIRED`/`AUTH_REQUIRED` → refresh(**동시 요청은 하나의 refresh Promise를 공유**, single-flight) → 원 요청 1회 재시도. refresh 실패 → 상태 초기화 후 `/login`으로 이동하며 "세션이 만료되었습니다" 안내. `AUTH_REQUIRED`도 대상인 이유: ACCESS 쿠키 `Max-Age`가 서버 만료와 같아 만료 시 브라우저가 쿠키를 먼저 지우므로 서버는 `TOKEN_EXPIRED` 대신 `AUTH_REQUIRED`를 돌려줍니다(2026-12-07, 9.1). 로그아웃·비활성화·세션 폐기는 refresh도 401이므로 그대로 로그인 화면으로 이동합니다. refresh·signup·login 요청 자체와 앱 시작 me 조회(위 첫 항목)에는 이 자동 처리를 적용하지 않습니다.
 
 ## 10. 계약 보완 (2026-12-04, 앞 절보다 우선)
 
