@@ -10,6 +10,7 @@ import { Pagination } from '../../components/Pagination';
 import { Empty, ErrorState, Loading } from '../../components/StatusViews';
 import { toApiDateTime, toLocalInput } from '../../utils/datetime';
 import { rawQueryErrorText } from '../../utils/rawErrors';
+import { toPositiveInt } from '../../utils/pageParam';
 import { useAsync } from '../../utils/useAsync';
 
 type TabKey = 'stations' | 'checkouts' | 'returns';
@@ -77,14 +78,9 @@ const DATE_FIELDS = [
   { value: 'updated_at', label: '갱신 일시(updated_at)' },
 ];
 
-const INT_RE = /^-?\d+$/;
+// 서버 정수 규칙(docs/00 6절, D-072·D-074)과 같은 표준 10진 표기만 허용: 부호·앞자리 0·공백·소수점 거부
+const INT_RE = /^(0|[1-9]\d*)$/;
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
-
-function toPositiveInt(v: string | null, fallback: number): number {
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n >= 1 ? n : fallback;
-}
 
 /** 탭별 화면 설정 */
 function tabConfig(tab: TabKey) {
@@ -303,7 +299,7 @@ function FilterForm({
         }
       } else if (d.type === 'int') {
         // 값을 고치지 않고 형식이 맞지 않으면 거부합니다.
-        if (!INT_RE.test(v)) errs[d.key] = '정수로 입력하세요.';
+        if (!INT_RE.test(v)) errs[d.key] = '0 이상의 정수(앞자리 0 없이)로 입력하세요.';
         else q[d.key] = v;
       } else if (d.type === 'decimal') {
         if (!DECIMAL_RE.test(v)) errs[d.key] = '숫자로 입력하세요.';

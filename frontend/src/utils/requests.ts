@@ -51,9 +51,5 @@ export function reasonSummary(reason: string, max = 40): string {
   return oneLine.length > max ? `${oneLine.slice(0, max)}…` : oneLine;
 }
 
-/** 1 이상의 정수가 아니면 fallback */
-export function toPositiveInt(v: string | null, fallback: number): number {
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n >= 1 ? n : fallback;
-}
+/** 주소 page 해석은 공통 헬퍼(utils/pageParam, D-075)를 그대로 재노출 */
+export { toPositiveInt } from './pageParam';

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile,
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.paging import PageParams, escape_like, page_params, parse_dt_param, parse_sort
+from app.api.paging import IntParam, PageParams, escape_like, page_params, parse_dt_param, parse_sort
 from app.core.constants import MENU_ADMIN_RESULTS
 from app.core.errors import validation_error
 from app.deps import AuthContext, get_db, require_permission
@@ -109,14 +109,14 @@ def create_upload(
 
 
 @router.get("/uploads/{upload_id}", response_model=UploadPreview)
-def get_upload(upload_id: int, _ctx: AuthContext = Depends(APPLY), db: Session = Depends(get_db)):
+def get_upload(upload_id: IntParam, _ctx: AuthContext = Depends(APPLY), db: Session = Depends(get_db)):
     upload = svc.get_upload(db, upload_id)
     return _preview(db, upload, svc.preview_rows_from_file(upload))
 
 
 @router.get("/uploads/{upload_id}/errors", response_model=Page[UploadErrorOut])
 def list_upload_errors(
-    upload_id: int,
+    upload_id: IntParam,
     pp: PageParams = Depends(page_params),
     _ctx: AuthContext = Depends(APPLY),
     db: Session = Depends(get_db),
@@ -127,7 +127,7 @@ def list_upload_errors(
 
 
 @router.post("/uploads/{upload_id}/apply", response_model=ApplyResult)
-def apply_upload(upload_id: int, ctx: AuthContext = Depends(APPLY), db: Session = Depends(get_db)):
+def apply_upload(upload_id: IntParam, ctx: AuthContext = Depends(APPLY), db: Session = Depends(get_db)):
     outcome = svc.apply_upload(db, ctx.user, upload_id)
     message = "반영했습니다." if outcome.result == "APPLIED" else "이미 반영된 내용입니다. 현재 파일 정보만 바꿨습니다."
     return ApplyResult(result=outcome.result, message=message, active=_active_out(db, outcome.active))
@@ -138,7 +138,7 @@ def apply_upload(upload_id: int, ctx: AuthContext = Depends(APPLY), db: Session 
     response_class=Response,
     responses={200: {"content": {"text/csv": {}}, "description": "오류 행 CSV(UTF-8 BOM)"}},
 )
-def download_upload_errors(upload_id: int, _ctx: AuthContext = Depends(DOWNLOAD), db: Session = Depends(get_db)):
+def download_upload_errors(upload_id: IntParam, _ctx: AuthContext = Depends(DOWNLOAD), db: Session = Depends(get_db)):
     upload = svc.get_upload(db, upload_id)
     rows, stored = svc.error_page(db, upload_id, 0, svc.ERROR_STORE_LIMIT)
     buf = io.StringIO()

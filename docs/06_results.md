@@ -241,7 +241,7 @@
 | `hour_start < period_start` 또는 `>= period_end` | `HOUR_OUT_OF_PERIOD` | 그 행 / `hour_start` |
 | 결과 키(period_start+period_end+station_id+hour_start) 중복. **station_id는 DB 정렬 규칙(고유 키 열과 같은 `utf8mb4_unicode_ci`) 기준으로 같으면 같은 키로 봄**(대소문자·전각/반각 등만 다른 ID 포함, 판정은 DB가 계산한 비교 키로 하며 저장 값은 원문 유지) | `DUPLICATE_KEY` | **두 번째 이후 행** / `station_id`, message에 첫 행 번호('2행과 결과 키가 중복됩니다.') |
 | 같은 station_id(위와 같은 DB 정렬 규칙 기준)의 station_name·region_id·region_name·capacity가 행마다 다름(Q-3) | `STATION_ATTR_CONFLICT` | 그 station_id가 처음 나온 행과 다른 **이후 행** / 다른 열 |
-| station_id가 `raw_stations`에 없음(D-026) | `STATION_NOT_FOUND` | 그 행 / `station_id` |
+| station_id가 `raw_stations`(현재 STATIONS 적재본)에 없음(D-026). **존재 여부도 위와 같은 DB 정렬 규칙(`raw_stations.station_id`와 같은 `utf8mb4_unicode_ci`) 기준으로 판정**(대소문자·전각/반각 등만 다른 ID는 있는 것으로 봄, 분석 조인과 같은 기준이며 저장 값은 원문 유지) | `STATION_NOT_FOUND` | 그 행 / `station_id` |
 
 - **기준 기간 확정**: 형식이 올바른 첫 데이터 행의 (period_start, period_end). 모든 행이 그 한 쌍과 같아야 합니다. 형식이 올바른 행이 하나도 없으면 `period_start/end = null`. 업로드 순서·파일명·현재 시각으로 기간을 추정하지 않습니다.
 - **D-026**: `raw_stations`(현재 STATIONS 적재본, `raw_import_files` 최신 1건)에 행이 하나도 없으면 검사를 생략하고 경고 `RAW_STATIONS_EMPTY`를 붙입니다.

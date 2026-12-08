@@ -1,11 +1,11 @@
 """권한 매트릭스·위임·권한 변경 기록 API (docs/02_permissions.md 7·8절)."""
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.api.paging import PageParams, page_params
+from app.api.paging import IntParam, PageParams, page_params
 from app.core.constants import (
     ADMIN,
     MENU_ADMIN_PERMISSIONS,
@@ -138,6 +138,16 @@ def _commit_change(db: Session) -> None:
         raise
 
 
+def _delete_row(db: Session, current, model, **pk) -> bool:
+    """회수 대상 행을 PK 로 직접 DELETE 하고 실제로 지웠는지 돌려준다 (D-072).
+    스냅샷 격리가 꺼진 서버에서 같은 회수가 동시에 들어오면 나중 요청의 DELETE 는 0행이 된다.
+    그때는 변경 기록을 남기지 않도록 호출부에서 rowcount 로 판단한다(응답은 200 그대로)."""
+    db.expunge(current)
+    stmt = delete(model).where(*(getattr(model, k) == v for k, v in pk.items()))
+    result = db.execute(stmt.execution_options(synchronize_session=False))
+    return result.rowcount > 0
+
+
 @router.put("/permissions/menu-access", response_model=MatrixMenu)
 def put_menu_access(body: MenuAccessUpdate, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)):
     actor = ctx.user
@@ -152,8 +162,9 @@ def put_menu_access(body: MenuAccessUpdate, ctx: AuthContext = Depends(UPDATE), 
         db.add(RoleMenuAccess(role_code=body.role_code, menu_code=body.menu_code, granted_by=actor.id, granted_at=now_kst()))
         _log(db, actor, "GRANT_MENU", target_role_code=body.role_code, menu_code=body.menu_code,
              before_value="false", after_value="true")
-    elif not body.granted and current is not None:
-        db.delete(current)
+    elif not body.granted and current is not None and _delete_row(
+        db, current, RoleMenuAccess, role_code=body.role_code, menu_code=body.menu_code
+    ):
         _log(db, actor, "REVOKE_MENU", target_role_code=body.role_code, menu_code=body.menu_code,
              before_value="true", after_value="false")
     _commit_change(db)
@@ -177,8 +188,10 @@ def put_function(body: FunctionGrantUpdate, ctx: AuthContext = Depends(UPDATE), 
         db.add(RoleFunctionGrant(role_code=body.role_code, menu_code=body.menu_code,
                                  function_code=body.function_code, granted_by=actor.id, granted_at=now_kst()))
         _log(db, actor, "GRANT_FUNCTION", before_value="false", after_value="true", **common)
-    elif not body.granted and current is not None:
-        db.delete(current)
+    elif not body.granted and current is not None and _delete_row(
+        db, current, RoleFunctionGrant, role_code=body.role_code, menu_code=body.menu_code,
+        function_code=body.function_code,
+    ):
         _log(db, actor, "REVOKE_FUNCTION", before_value="true", after_value="false", **common)
     _commit_change(db)
     return _matrix_rows(db, actor, body.role_code, only_menu=body.menu_code)[0]
@@ -205,7 +218,7 @@ def _delegation_out(db: Session, d: Delegation) -> DelegationOut:
 
 @router.get("/delegations", response_model=list[DelegationOut])
 def list_delegations(
-    grantee_user_id: int | None = Query(None),
+    grantee_user_id: IntParam | None = Query(None),
     active: str | None = Query(None),
     _ctx: AuthContext = Depends(VIEW),
     db: Session = Depends(get_db),
@@ -302,7 +315,7 @@ def create_delegation(body: DelegationCreate, ctx: AuthContext = Depends(UPDATE)
 
 
 @router.delete("/delegations/{delegation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_delegation(delegation_id: int, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)):
+def delete_delegation(delegation_id: IntParam, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)):
     actor = ctx.user
     begin_locking(db)
     d = db.execute(select(Delegation).where(Delegation.id == delegation_id).with_for_update()).scalar_one_or_none()

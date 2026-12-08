@@ -333,10 +333,10 @@ def validate_rows(
 ) -> ParsedFile:
     """2.3 행 검증. raw_station_ids 가 None 이면 대여소 연결 검사(D-026)를 생략한다.
 
-    station_keys: 대여소 ID 문자열 집합 → {ID: 비교 키}. 결과 키 중복·대여소 속성 충돌 판정에서
-    대여소 ID 를 이 비교 키로 같다/다르다 판단한다. 서비스는 DB 정렬 규칙(고유 키 열과 같은
-    utf8mb4_unicode_ci)으로 계산한 키를 넘긴다. None 이면 문자열 그대로 비교(DB 없는 단위 검사용).
-    저장·해시·표시 값은 원문 그대로이며 비교에만 쓴다.
+    station_keys: 대여소 ID 문자열 집합 → {ID: 비교 키}. 결과 키 중복·대여소 속성 충돌·원본 대여소
+    존재 확인(STATION_NOT_FOUND) 판정에서 대여소 ID 를 이 비교 키로 같다/다르다 판단한다. 서비스는
+    DB 정렬 규칙(고유 키 열·raw_stations.station_id 와 같은 utf8mb4_unicode_ci)으로 계산한 키를 넘긴다.
+    None 이면 문자열 그대로 비교(DB 없는 단위 검사용). 저장·해시·표시 값은 원문 그대로이며 비교에만 쓴다.
     """
     col_pos = {name: i for i, name in enumerate(header)}
     errors: list[RowError] = []
@@ -348,7 +348,12 @@ def validate_rows(
     # 1차: 셀 변환. 형식이 통과한 행의 서로 다른 대여소 ID 만 모아 비교 키를 한 번에 구한다.
     converted = [(row_no, *_convert(values)) for row_no, values in rows]
     ids = {out["station_id"] for _row_no, out, cell_errs in converted if not cell_errs}
-    keys: dict[str, Any] = station_keys(ids) if station_keys is not None and ids else {}
+    # 원본 대여소 ID 도 같은 비교 키로 바꿔 존재 여부를 판정한다(파일 ID 와 합쳐 한 번에 계산).
+    key_ids = ids | raw_station_ids if raw_station_ids is not None and ids else ids
+    keys: dict[str, Any] = station_keys(key_ids) if station_keys is not None and key_ids else {}
+    raw_keys: set[Any] | None = None
+    if raw_station_ids is not None:
+        raw_keys = {keys[r] for r in raw_station_ids} if station_keys is not None and ids else set(raw_station_ids)
 
     for row_no, out, cell_errs in converted:
         row_errs: dict[str, RowError] = {}
@@ -392,7 +397,7 @@ def validate_rows(
                         add(col, "STATION_ATTR_CONFLICT", f"{first_row}행과 같은 대여소의 {_COLUMN_LABEL[col]} 값이 다릅니다.")
             else:
                 first_attr[sid_key] = (row_no, {c: out[c] for c in ATTR_COLUMNS})
-            if raw_station_ids is not None and sid not in raw_station_ids:
+            if raw_keys is not None and sid_key not in raw_keys:
                 add("station_id", "STATION_NOT_FOUND", "원본 대여소에 없는 대여소 ID입니다.")
             out["row_no"] = row_no
             normalized.append(out)

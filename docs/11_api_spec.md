@@ -15,13 +15,13 @@
 | 본문 | `application/json`, UTF-8 |
 | 일시 | 입력·응답 모두 **`YYYY-MM-DD HH:mm:ss`**(KST). 날짜만, `T` 구분자, 타임존 접미사, 소수 초, 존재하지 않는 날짜는 400 `INVALID_DATETIME` + `field` |
 | 범위 | `시작 <= 값 < 종료`. 일시 시작 ≥ 종료, 또는 숫자 최소 > 최대이면 400 `INVALID_RANGE` + `field`(종료·최대 필드 이름) |
-| ID | 응답에서 **문자열**(`"id": "12"`). 경로 파라미터(`member_id`, `delegation_id`, `upload_id`, `req_id`)는 정수 문자열이어야 하며 아니면 400 `VALIDATION_ERROR`. `station_id`는 1~20자 문자열(앞자리 0 보존) |
+| ID | 응답에서 **문자열**(`"id": "12"`). 경로 파라미터(`member_id`, `delegation_id`, `upload_id`, `req_id`)는 표준 10진 정수 표기(`0` 또는 앞자리 0 없는 ASCII 숫자, 19자리·BIGINT 최대값 이내, docs/00 6절)여야 하며 아니면 400 `VALIDATION_ERROR`(code `INVALID_FORMAT`). `station_id`는 1~20자 문자열(앞자리 0 보존) |
 | 빈값 | 선택 필드의 빈값은 응답에서 `null` |
 | 요청 본문 | 허용 필드만 받음(`extra="forbid"`). 그 외 필드는 400 `VALIDATION_ERROR`(errors[].code `NOT_ALLOWED`) |
 
 ### 1.2 목록(페이지) 형식
 
-- 쿼리: `page`(1부터, 기본 1), `size`(기본 20, 1~100), `sort`=`필드,asc|desc`. 허용 목록 밖의 `sort`는 400 `VALIDATION_ERROR`(field `sort`, code `INVALID_VALUE`). `page`·`size` 범위 밖은 400.
+- 쿼리: `page`(1부터, 기본 1), `size`(기본 20, 1~100), `sort`=`필드,asc|desc`. 허용 목록 밖의 `sort`는 400 `VALIDATION_ERROR`(field `sort`, code `INVALID_VALUE`). `page`·`size` 범위 밖은 400. 쿼리 정수 파라미터(`page`·`size`·`top`·`capacity_min/max`·`grantee_user_id`)도 같은 표준 10진 표기만 받습니다(`1.0`·`+2`·`02`·`-1` 등은 400 `VALIDATION_ERROR`, code `INVALID_FORMAT`).
 - 응답: `{ "items": [...], "total": 123, "page": 1, "size": 20 }`
 - 원본 조회(raw)는 여기에 `file: {file_name, loaded_at, row_count} | null`이 추가됩니다.
 

@@ -5,7 +5,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.me import apply_profile_update
-from app.api.paging import PageParams, escape_like, page_params, parse_sort
+from app.api.paging import IntParam, PageParams, escape_like, page_params, parse_sort
 from app.core.constants import (
     MENU_ADMIN_MEMBERS,
     ROLE_CODES,
@@ -180,7 +180,7 @@ def list_members(
 
 
 @router.get("/{member_id}", response_model=MemberDetail)
-def get_member(member_id: int, ctx: AuthContext = Depends(VIEW), db: Session = Depends(get_db)):
+def get_member(member_id: IntParam, ctx: AuthContext = Depends(VIEW), db: Session = Depends(get_db)):
     return _detail(db, ctx.user, _get_target(db, member_id))
 
 
@@ -221,7 +221,7 @@ def create_member(body: MemberCreate, ctx: AuthContext = Depends(CREATE), db: Se
 
 @router.patch("/{member_id}", response_model=MemberDetail)
 def update_member(
-    member_id: int, body: MeUpdateRequest, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)
+    member_id: IntParam, body: MeUpdateRequest, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)
 ):
     actor = ctx.user
     begin_locking(db)
@@ -245,7 +245,7 @@ def update_member(
 
 @router.put("/{member_id}/status", response_model=MemberDetail)
 def change_status(
-    member_id: int, body: MemberStatusUpdate, ctx: AuthContext = Depends(STATUS), db: Session = Depends(get_db)
+    member_id: IntParam, body: MemberStatusUpdate, ctx: AuthContext = Depends(STATUS), db: Session = Depends(get_db)
 ):
     actor = ctx.user
     begin_locking(db)  # 인증용 SELECT 스냅샷 종료(1020 방지)
@@ -269,7 +269,7 @@ def change_status(
 
 @router.put("/{member_id}/role", response_model=MemberDetail)
 def change_role(
-    member_id: int, body: MemberRoleUpdate, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)
+    member_id: IntParam, body: MemberRoleUpdate, ctx: AuthContext = Depends(UPDATE), db: Session = Depends(get_db)
 ):
     actor = ctx.user
     if body.role_code not in ROLE_CODES:
@@ -298,7 +298,7 @@ def change_role(
 
 @router.get("/{member_id}/logs", response_model=Page[MemberLogOut])
 def member_logs(
-    member_id: int,
+    member_id: IntParam,
     pp: PageParams = Depends(page_params),
     _ctx: AuthContext = Depends(VIEW),
     db: Session = Depends(get_db),

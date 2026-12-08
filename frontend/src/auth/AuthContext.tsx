@@ -3,7 +3,7 @@
 // - 로그인·refresh 직후 CSRF 토큰이 메모리에 없으면 GET /api/auth/csrf
 // - refresh 실패(세션 만료) → 상태 초기화 후 /login 으로 이동하며 '세션이 만료되었습니다' 안내
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ensureCsrfToken,
   isApiError,
@@ -31,6 +31,12 @@ export interface AuthContextValue {
   updateUser: (u: UserProfile) => void;
   /** 메뉴 권한이 바뀌었을 수 있을 때 me 를 다시 조회 */
   reloadMe: () => Promise<void>;
+  /**
+   * 세션 만료 안내 문구. 로그인 화면이 표시합니다.
+   * router state 로만 넘기면 RequireAuth 의 <Navigate state={{from}}> 이동에 덮이므로 Context 에 보관합니다.
+   * 로그인 성공·로그아웃·/login 밖으로 이동하면 지웁니다.
+   */
+  sessionNotice: string | null;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -40,6 +46,14 @@ export const SESSION_EXPIRED_MESSAGE = '세션이 만료되었습니다. 다시 
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  // 안내는 로그인 화면에서만 보이도록 /login 이 아닌 경로로 이동하면 지웁니다(렌더 중 상태 조정 패턴).
+  const [noticePath, setNoticePath] = useState(location.pathname);
+  if (noticePath !== location.pathname) {
+    setNoticePath(location.pathname);
+    if (location.pathname !== '/login' && sessionNotice !== null) setSessionNotice(null);
+  }
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [me, setMe] = useState<MeResponse | null>(null);
   const [bootError, setBootError] = useState<unknown>(null);
@@ -65,9 +79,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpiredHandler(() => {
       clear();
       if (loggingOut.current) return;
+      // 안내는 Context 로 전달합니다. React Router v7 의 위치 갱신은 transition 이라 clear() 의 status=anonymous 가
+      // 먼저 반영되고, RequireAuth 가 <Navigate to="/login" state={{from}}> 로 다시 이동해 router state 의 message 를 덮습니다.
+      setSessionNotice(SESSION_EXPIRED_MESSAGE);
       navigate('/login', {
         replace: true,
-        state: { message: SESSION_EXPIRED_MESSAGE, from: window.location.pathname + window.location.search },
+        state: { from: window.location.pathname + window.location.search },
       });
     });
     // 메뉴·실행권 403: 역할·권한이 바뀌었을 수 있으므로 me 를 다시 읽어 헤더 메뉴와 화면 권한을 맞춥니다.
@@ -137,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const m = await authApi.login(loginId, password);
       // 로그인마다 CSRF 토큰이 새로 생성되므로 이전 값을 버리고 다시 받습니다.
       setCsrfToken(null);
+      setSessionNotice(null);
       applyMe(m);
       await ensureCsrfToken().catch(() => undefined);
     },
@@ -151,6 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 서버 오류여도 화면 상태는 초기화합니다.
     } finally {
       loggingOut.current = false;
+      setSessionNotice(null);
       clear();
       navigate('/login', { replace: true });
     }
@@ -178,8 +197,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       updateUser,
       reloadMe,
+      sessionNotice,
     }),
-    [status, me, bootError, retryBoot, login, logout, updateUser, reloadMe],
+    [status, me, bootError, retryBoot, login, logout, updateUser, reloadMe, sessionNotice],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

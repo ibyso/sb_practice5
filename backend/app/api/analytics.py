@@ -1,12 +1,13 @@
 """분석 API (docs/06_results.md 5·6절): 기간·권역 선택지, 대시보드, 기간 비교, 대여소 목록·상세."""
 
 from datetime import timedelta
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.paging import PageParams, escape_like, page_params, parse_dt_param, parse_sort
+from app.api.paging import STRICT_INT_PARAM, PageParams, escape_like, page_params, parse_dt_param, parse_sort
 from app.core.constants import MENU_ADMIN_RESULTS, MENU_DASHBOARD, MENU_STATIONS
 from app.core.datetime_kst import format_kst
 from app.core.errors import validation_error
@@ -70,7 +71,7 @@ def dashboard(
     hour: str | None = Query(None),
     region_id: str | None = Query(None),
     station_id: str | None = Query(None),
-    top: int = Query(10, ge=1, le=50),
+    top: Annotated[int, Query(ge=1, le=50), STRICT_INT_PARAM] = 10,
     _ctx: AuthContext = Depends(DASHBOARD_VIEW),
     db: Session = Depends(get_db),
 ):

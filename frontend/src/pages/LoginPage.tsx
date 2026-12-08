@@ -9,9 +9,10 @@ import { Brand } from '../components/Header';
 const LOGIN_FAILED_MESSAGE = '아이디 또는 비밀번호가 올바르지 않습니다.';
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, sessionNotice } = useAuth();
   const location = useLocation();
-  const notice = (location.state as { message?: string } | null)?.message ?? null;
+  // 가입 완료 안내는 router state, 세션 만료 안내는 Context(sessionNotice)로 전달됩니다.
+  const notice = (location.state as { message?: string } | null)?.message ?? sessionNotice;
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);

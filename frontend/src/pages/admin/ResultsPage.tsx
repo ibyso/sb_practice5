@@ -15,6 +15,7 @@ import { HOUR_OPTIONS, UPLOAD_STATUS_LABEL } from '../../utils/labels';
 import { permissionErrorText } from '../../utils/permissionErrors';
 import { rawQueryErrorText } from '../../utils/rawErrors';
 import { countText, fileSizeText, hourText, periodText, signedText } from '../../utils/resultFormat';
+import { toPositiveInt } from '../../utils/pageParam';
 import { useAsync, type AsyncState } from '../../utils/useAsync';
 
 const MENU = 'ADMIN_RESULTS';
@@ -64,12 +65,6 @@ const ROW_SORTS: { value: string; label: string }[] = [
   { value: 'capacity,asc', label: '거치 용량 ↑' },
 ];
 const DEFAULT_SORT = ROW_SORTS[0].value;
-
-function toPositiveInt(v: string | null, fallback: number): number {
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n >= 1 ? n : fallback;
-}
 
 export function ResultsPage() {
   const canView = useCan(MENU, 'view');

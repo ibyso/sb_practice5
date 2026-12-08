@@ -921,3 +921,43 @@ def test_long_integer_text_is_invalid_integer(mid, stations):
     assert r.status_code == 201, r.text
     p = r.json()
     assert p["status"] == "INVALID" and _codes(p) == [(2, "checkout_count", "INVALID_INTEGER")]
+
+
+# ================================================================ 10.3 원본 대여소 존재 확인 DB 정렬 기준(T6-3)
+def _add_raw_station(engine, station_id: str) -> None:
+    """현재 STATIONS 적재본(최신 1건)에 대여소 1곳을 추가한다(테스트 DB 전용)."""
+    sql(engine, "INSERT INTO raw_stations (import_file_id, source_row_no, loaded_at, station_id, station_name, "
+                "region_id, region_name, capacity) SELECT id, 99999, loaded_at, :s, '테스트', 'R', 'R', 10 "
+                "FROM raw_import_files WHERE file_kind='STATIONS' ORDER BY loaded_at DESC, id DESC LIMIT 1",
+        s=station_id)
+
+
+def test_station_not_found_uses_db_collation(mid, stations, engine, upload_dir):
+    """원본 ID 와 대소문자·전각만 다른 ID 는 원본에 있는 것으로 본다(분석 조인의 ci 정렬과 같음).
+    저장·표시 값은 원문 그대로, 반영 재검증도 같은 기준. 정말 없는 ID 는 여전히 STATION_NOT_FOUND."""
+    _add_raw_station(engine, "ST-A")
+    # 대소문자만 다름
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "st-a"}]))
+    assert p["status"] == "VALID", p["errors"]
+    assert p["preview_rows"][0]["station_id"] == "st-a"
+    # 전각 숫자(원본 '00102')
+    p2 = preview_ok(mid, _rows_xlsx([{"station_id": "００１０２", "hour_start": "2026-06-01 08:00:00"}]))
+    assert p2["status"] == "VALID", p2["errors"]
+    # 원본에 정말 없는 ID
+    p3 = preview_ok(mid, _rows_xlsx([{"station_id": "st-b"}]))
+    assert _codes(p3) == [(2, "station_id", "STATION_NOT_FOUND")]
+    # 반영 재검증도 같은 기준 → 200, 저장 값은 원문
+    r = apply(mid, p["upload_id"])
+    assert r.status_code == 200, r.text
+    assert sql(engine, "SELECT station_id FROM station_hourly").scalars().all() == ["st-a"]
+
+
+def test_revalidate_station_not_found_uses_db_collation(mid, stations, engine, upload_dir):
+    """반영 재검증: 저장 파일이 원본과 대소문자만 다른 ID 로 바뀌면 STATION_NOT_FOUND 가 아니라 내용 불일치로 판정된다."""
+    _add_raw_station(engine, "ST-A")
+    p = preview_ok(mid, _rows_xlsx([{"station_id": "ST-A"}]))
+    assert p["status"] == "VALID", p["errors"]
+    (upload_dir / f"{p['upload_id']}.xlsx").write_bytes(_rows_xlsx([{"station_id": "st-a"}]))
+    r = apply(mid, p["upload_id"])
+    assert r.status_code == 400, r.text
+    assert [e["code"] for e in r.json()["errors"]] == ["FILE_UNREADABLE"]  # 행 오류(STATION_NOT_FOUND) 없음

@@ -7,6 +7,7 @@ import { useCan } from '../../auth/useAuth';
 import { Pagination } from '../../components/Pagination';
 import { Empty, ErrorState, Loading } from '../../components/StatusViews';
 import { ROLE_OPTIONS, SOURCE_LABEL, STATUS_LABEL, label } from '../../utils/labels';
+import { toPositiveInt } from '../../utils/pageParam';
 import { useAsync } from '../../utils/useAsync';
 import { withList } from './memberLinks';
 
@@ -24,12 +25,6 @@ interface Filters {
   role: string;
   status: string;
   sort: string;
-}
-
-function toPositiveInt(v: string | null, fallback: number): number {
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n >= 1 ? n : fallback;
 }
 
 export function MemberListPage() {

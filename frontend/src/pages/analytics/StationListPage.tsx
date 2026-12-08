@@ -11,6 +11,7 @@ import { rawQueryErrorText } from '../../utils/rawErrors';
 import { countText, periodText, signedText } from '../../utils/resultFormat';
 import { useAsync } from '../../utils/useAsync';
 import { ANALYTICS_LABELS, queryFieldError, stationDetailPath, withUnknown } from '../../utils/analytics';
+import { toPositiveInt } from '../../utils/pageParam';
 import { FieldErrorText, ResultInfoLine } from './AnalyticsViews';
 
 const PAGE_SIZE = 20;
@@ -28,12 +29,6 @@ const SORTABLE: Record<string, 'asc' | 'desc'> = {
   return_count: 'desc',
   net_outflow_count: 'desc',
 };
-
-function toPositiveInt(v: string | null, fallback: number): number {
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n >= 1 ? n : fallback;
-}
 
 export function StationListPage() {
   const [params, setParams] = useSearchParams();

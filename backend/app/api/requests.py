@@ -7,7 +7,7 @@ from pydantic import Field, StrictInt
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.paging import PageParams, check_dt_range, escape_like, page_params, parse_dt_param, parse_sort
+from app.api.paging import IntParam, PageParams, check_dt_range, escape_like, page_params, parse_dt_param, parse_sort
 from app.core.constants import MENU_ADMIN_REQUESTS, MENU_MY_REQUESTS, MENU_STATIONS
 from app.core.errors import AppError, not_found, validation_error
 from app.deps import AuthContext, get_db, require_permission
@@ -92,7 +92,7 @@ def list_my_requests(
 
 
 @router.get("/api/my/requests/{req_id}")
-def get_my_request(req_id: int, ctx: AuthContext = Depends(MY_VIEW), db: Session = Depends(get_db)):
+def get_my_request(req_id: IntParam, ctx: AuthContext = Depends(MY_VIEW), db: Session = Depends(get_db)):
     req = _get(db, req_id)
     if req.requested_by != ctx.user.id:
         raise AppError(403, "FORBIDDEN", "본인이 등록한 요청만 볼 수 있습니다.")
@@ -159,13 +159,13 @@ def list_admin_requests(
 
 
 @router.get("/api/admin/requests/{req_id}")
-def get_admin_request(req_id: int, _ctx: AuthContext = Depends(ADMIN_VIEW), db: Session = Depends(get_db)):
+def get_admin_request(req_id: IntParam, _ctx: AuthContext = Depends(ADMIN_VIEW), db: Session = Depends(get_db)):
     return svc.admin_detail(db, _get(db, req_id))
 
 
 @router.put("/api/admin/requests/{req_id}/status")
 def change_request_status(
-    req_id: int,
+    req_id: IntParam,
     body: StatusChange,
     ctx: AuthContext = Depends(ADMIN_UPDATE),
     db: Session = Depends(get_db),

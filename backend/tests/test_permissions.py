@@ -656,3 +656,38 @@ def test_concurrent_revoke_one_ok_other_409(login, users, engine, monkeypatch, c
     assert r.status_code == 409 and code_of(r) == "CONFLICT", r.text
     assert _perm_logs(engine, action, "USER", key["menu_code"], fn) == 1
     assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 0
+
+
+@pytest.mark.parametrize("snapshot_isolation", ["snapshot_off"], indirect=True)
+@pytest.mark.parametrize("case", list(_RACE_CASES))
+def test_concurrent_revoke_snapshot_off_single_log(login, users, engine, monkeypatch, snapshot_isolation, case):
+    """스냅샷 격리 끔(11.6 이전·설정을 끈 서버)에서 같은 회수 두 건이 경합하면 나중 DELETE 는 0행이 된다.
+    D-072: 실제로 지운 행이 없으면 변경 기록을 남기지 않는다. 두 요청 모두 200, REVOKE 기록은 1건."""
+    import app.models as models
+
+    path, model_name, key, table, cond, kind, fn = _RACE_CASES[case]
+    action = f"REVOKE_{kind}"
+    assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 1
+    first, second = login("sup_a"), login("sup_a")
+    body = {**key, "granted": False}
+    state = _race_after_get(monkeypatch, getattr(models, model_name), lambda: second.put(path, json=body),
+                            want_none=False)
+    r = first.put(path, json=body)
+    assert state["fired"] and state["response"].status_code == 200
+    assert r.status_code == 200, r.text
+    assert _perm_logs(engine, action, "USER", key["menu_code"], fn) == 1
+    assert sql(engine, f"SELECT COUNT(*) FROM {table} WHERE {cond}").scalar_one() == 0
+
+
+def test_revoke_already_absent_200_without_log(login, users, engine):
+    """이미 없는 권한 회수는 변화 없이 200 이고 REVOKE 기록을 남기지 않는다(D-072 수정 후에도 불변)."""
+    sup = login("sup_a")
+    for path, key, kind, fn in (
+        (MA, {"role_code": "USER", "menu_code": "DASHBOARD"}, "MENU", None),
+        (FN, {"role_code": "USER", "menu_code": "STATIONS", "function_code": "create"}, "FUNCTION", "create"),
+    ):
+        assert sup.put(path, json={**key, "granted": False}).status_code == 200
+        assert _perm_logs(engine, f"REVOKE_{kind}", "USER", key["menu_code"], fn) == 1
+        r = sup.put(path, json={**key, "granted": False})
+        assert r.status_code == 200, r.text
+        assert _perm_logs(engine, f"REVOKE_{kind}", "USER", key["menu_code"], fn) == 1

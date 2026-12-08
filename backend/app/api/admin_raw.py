@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.paging import (
+    IntParam,
     PageParams,
     check_dt_range,
     check_min_max,
@@ -76,8 +77,8 @@ def list_stations(
     station_name: str | None = Query(None),
     region_id: str | None = Query(None),
     region_name: str | None = Query(None),
-    capacity_min: int | None = Query(None),
-    capacity_max: int | None = Query(None),
+    capacity_min: IntParam | None = Query(None),
+    capacity_max: IntParam | None = Query(None),
     latitude_min: Decimal | None = Query(None),
     latitude_max: Decimal | None = Query(None),
     longitude_min: Decimal | None = Query(None),
